@@ -1,54 +1,70 @@
 # Pickplan
 
-Aplikasi web untuk membantu admin outbound menyiapkan rekomendasi picking berdasarkan data WMS Inventory dan Plan Outbound.
+Aplikasi web untuk membantu admin outbound gudang menghasilkan rekomendasi picking berdasarkan data WMS Inventory dan Plan Outbound.
 
-## Teknologi yang direncanakan
+## Tech stack
 
-- HTML dan JavaScript
-- Tailwind CSS v4 melalui CDN
-- Supabase untuk database
-- SheetJS dapat dipertimbangkan untuk membaca file Excel
+- Next.js (App Router), React, TypeScript
+- Tailwind CSS v4
+- Supabase
+- SheetJS untuk membaca file Excel
 
-Belum ada framework, bundler, atau dependency tambahan yang ditetapkan.
+## Persyaratan
+
+- Node.js 20.9 atau lebih baru
+- npm
+
+## Menjalankan proyek
+
+1. Jalankan `npm install`.
+2. Salin `.env.example` menjadi `.env.local`; isi konfigurasi Supabase saat integrasi mulai digunakan.
+3. Jalankan `npm run dev`.
+4. Buka http://localhost:3000.
+
+## Perintah
+
+- `npm run dev`: development server
+- `npm run build`: production build
+- `npm run start`: production server
+- `npm run lint`: ESLint
+- `npm run typecheck`: pemeriksaan TypeScript
 
 ## Struktur proyek
 
 ```text
 pickplan/
-├── assets/
-├── docs/
+├── public/assets/              # Aset statis dan template UI
+├── docs/                       # Dokumentasi dan keputusan produk
 ├── src/
+│   ├── app/                    # Next.js App Router
+│   ├── components/
+│   │   ├── layout/             # Kerangka aplikasi
+│   │   ├── ui/                 # Komponen UI reusable
+│   │   └── pickplan/           # Komponen khusus Pickplan
+│   ├── lib/
+│   │   ├── supabase/           # Client dan helper Supabase
+│   │   └── utils/              # Utility bersama
 │   ├── modules/
-│   │   ├── import/
-│   │   ├── validation/
-│   │   ├── inventory/
-│   │   └── shipment/
-│   └── shared/
-├── supabase/
-│   └── migrations/
-└── tests/
+│   │   ├── import/             # Pembacaan file sumber
+│   │   ├── validation/         # Validasi data impor
+│   │   ├── inventory/          # Pengolahan inventory
+│   │   └── shipment/           # Single/multi-shipment
+│   └── types/                  # Tipe TypeScript bersama
+├── supabase/migrations/        # Migrasi setelah skema disepakati
+└── tests/                      # Pengujian modul dan alur aplikasi
 ```
-
-### Tanggung jawab folder
-
-- `assets/`: aset statis aplikasi.
-- `docs/`: dokumentasi teknis dan keputusan implementasi Pickplan.
-- `src/modules/import/`: proses membaca dan memasukkan file sumber.
-- `src/modules/validation/`: validasi struktur dan isi data impor.
-- `src/modules/inventory/`: pengolahan serta pencocokan data WMS Inventory.
-- `src/modules/shipment/`: pemilihan dan pengelolaan single-shipment maupun multi-shipment.
-- `src/shared/`: kode bersama yang benar-benar digunakan oleh lebih dari satu modul.
-- `supabase/migrations/`: migrasi database setelah struktur penyimpanan disepakati.
-- `tests/`: pengujian modul dan alur aplikasi.
 
 ## Batas implementasi awal
 
-Struktur ini menyiapkan fondasi untuk impor data, validasi, pencocokan inventory, dan pengelolaan shipment. Algoritma optimasi lokasi, skema database, perilaku shortage, serta format PDF belum dibuat karena masih memerlukan keputusan produk sesuai PRD.
+Fondasi ini menyiapkan aplikasi dan pemisahan area kerja. Aturan bisnis picking tetap mengikuti PRD. Algoritma optimasi lokasi, skema database riwayat, perilaku shortage, dan format PDF belum diimplementasikan karena masih memerlukan keputusan produk. Integrasi Supabase dan pemrosesan Excel juga belum aktif.
+
+## Template DropX
+
+Tambahkan template DropX setelah fondasi ini. Gunakan komponen dan aset yang relevan secara selektif; jangan mengganti modul bisnis Pickplan dengan halaman demo. Pertahankan LICENSE dan atribusi sesuai lisensi template.
 
 ## Prinsip pengembangan
 
-- Terapkan YAGNI dan DRY.
-- Gunakan prinsip SOLID secara proporsional.
+- Terapkan YAGNI dan DRY; gunakan SOLID secara proporsional.
 - Utamakan implementasi sederhana.
-- Gunakan bahasa Indonesia untuk teks aplikasi dan dokumentasi, dengan istilah operasional gudang yang sudah ditetapkan.
-- Jangan menambahkan fitur atau dependency di luar kebutuhan PRD tanpa konfirmasi.
+- Gunakan bahasa Indonesia untuk teks aplikasi dan dokumentasi, dengan istilah operasional gudang yang telah ditetapkan.
+- Jangan mengubah aturan bisnis dalam PRD tanpa keputusan bersama.
