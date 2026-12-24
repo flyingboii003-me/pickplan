@@ -351,44 +351,65 @@ function findMinimumCoveringLocationsSingleSku(
   // racking position, again requiring at least one location at the pair.
   const positions = [...new Set(
     candidates
-      .filter((item) => item.level === selectedLevel)
+      .filter((item) => item.level >= selectedLevel!)
       .map((item) => item.rackingPosition),
   )].sort((a, b) => a - b);
   let selectedPosition: number | null = null;
-  let bestForcedLocation: LocationCandidate | null = null;
+  let bestForcedLocations: LocationCandidate[] = [];
 
   for (const position of positions) {
     const eligible = candidates.filter(
       (item) => item.level >= selectedLevel! && item.rackingPosition >= position,
     );
-    const forcedCandidates = eligible.filter(
-      (item) => item.level === selectedLevel && item.rackingPosition === position,
+    const positionCandidates = eligible.filter(
+      (item) => item.rackingPosition === position,
     );
-    for (const forced of forcedCandidates) {
-      const bestOthers = eligible
-        .filter((item) => item !== forced)
-        .slice()
-        .sort((a, b) =>
-          (b.stocks.get(demand.productNo) ?? 0) -
-            (a.stocks.get(demand.productNo) ?? 0) ||
-          a.level - b.level ||
-          a.rackingPosition - b.rackingPosition ||
-          a.locationNo.localeCompare(b.locationNo),
-        )
-        .slice(0, minimumLocationCount - 1);
-      const totalQty = (forced.stocks.get(demand.productNo) ?? 0) +
-        bestOthers.reduce((sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0), 0);
-      profile.visitedNodes += 1;
-      if (totalQty >= targetQty) {
-        selectedPosition = position;
-        bestForcedLocation = forced;
-        break;
+    const levelCandidates = eligible.filter(
+      (item) => item.level === selectedLevel,
+    );
+
+    let bestPair: LocationCandidate[] | null = null;
+    let bestPairQty = -1;
+    for (const positionForced of positionCandidates) {
+      for (const levelForced of levelCandidates) {
+        const forced = positionForced === levelForced
+          ? [positionForced]
+          : [positionForced, levelForced];
+        if (forced.length > minimumLocationCount) continue;
+        const bestOthers = eligible
+          .filter((item) => !forced.includes(item))
+          .slice()
+          .sort((a, b) =>
+            (b.stocks.get(demand.productNo) ?? 0) -
+              (a.stocks.get(demand.productNo) ?? 0) ||
+            a.level - b.level ||
+            a.rackingPosition - b.rackingPosition ||
+            a.locationNo.localeCompare(b.locationNo),
+          )
+          .slice(0, minimumLocationCount - forced.length);
+        const totalQty = forced.reduce(
+          (sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0),
+          0,
+        ) + bestOthers.reduce(
+          (sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0),
+          0,
+        );
+        profile.visitedNodes += 1;
+        if (totalQty > bestPairQty) {
+          bestPairQty = totalQty;
+          bestPair = [...forced, ...bestOthers];
+        }
       }
     }
-    if (selectedPosition !== null) break;
+
+    if (bestPair && bestPairQty >= targetQty) {
+      selectedPosition = position;
+      bestForcedLocations = bestPair;
+      break;
+    }
   }
 
-  if (selectedPosition === null || !bestForcedLocation) {
+  if (selectedPosition === null || bestForcedLocations.length === 0) {
     profile.searchMs = performance.now() - startedAt;
     return candidates.slice(0, minimumLocationCount);
   }
@@ -408,7 +429,7 @@ function findMinimumCoveringLocationsSingleSku(
       a.locationNo.localeCompare(b.locationNo),
     )
     .slice(0, minimumLocationCount - 1);
-  const selectedSet = new Set([bestForcedLocation, ...bestOthers]);
+  const selectedSet = new Set(bestForcedLocations);
   profile.feasibleSolutions += 1;
   profile.searchMs = performance.now() - startedAt;
   return locations.filter((location) => selectedSet.has(location));
