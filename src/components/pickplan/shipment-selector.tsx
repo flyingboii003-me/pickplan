@@ -1,0 +1,257 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Search } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+} from "@/components/ui";
+import { usePickplan } from "./pickplan-provider";
+
+export function ShipmentSelector() {
+  const {
+    shipments,
+    stockResult,
+    shipmentMode,
+    selectedOrderNos,
+    selectedShipments,
+    selectionValidation,
+    aggregatedDemand,
+    setShipmentMode,
+    toggleOrderNo,
+    clearSelectedShipments,
+  } = usePickplan();
+
+  const [query, setQuery] = useState("");
+
+  const filteredShipments = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return shipments;
+    return shipments.filter(
+      (shipment) =>
+        shipment.contactOrderNo.toLowerCase().includes(q) ||
+        shipment.customerNo.toLowerCase().includes(q) ||
+        shipment.customerName.toLowerCase().includes(q),
+    );
+  }, [shipments, query]);
+
+  if (shipments.length === 0) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Data Plan Outbound Belum Tersedia</CardTitle>
+          <CardDescription>
+            Impor dan validasi data WMS Inventory serta Plan Outbound terlebih dahulu.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/">
+            <Button variant="outline" size="sm">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Kembali ke Impor &amp; Validasi
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader>
+            <CardDescription>Stok Eligible</CardDescription>
+            <CardTitle className="text-lg">
+              {stockResult ? `${stockResult.totalEligibleQty} karton` : "-"}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            {stockResult
+              ? `${stockResult.eligibleGroups.length} grup lokasi (Normal, Finished Goods)`
+              : "Data WMS belum divalidasi"}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardDescription>Shipment Tersedia</CardDescription>
+            <CardTitle className="text-lg">{shipments.length}</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            {selectedShipments.length} shipment dipilih
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardDescription>Kebutuhan Terpilih</CardDescription>
+            <CardTitle className="text-lg">{aggregatedDemand.length} SKU</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            Total{" "}
+            {aggregatedDemand.reduce((sum, item) => sum + item.totalQty, 0)} karton
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle>Daftar Shipment</CardTitle>
+            <CardDescription>
+              Multi-shipment hanya untuk Customer No, armada, dan tujuan yang sama.
+            </CardDescription>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted p-0.5">
+              <button
+                type="button"
+                onClick={() => setShipmentMode("single")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  shipmentMode === "single"
+                    ? "bg-card text-foreground shadow-card"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Single-shipment
+              </button>
+              <button
+                type="button"
+                onClick={() => setShipmentMode("multi")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  shipmentMode === "multi"
+                    ? "bg-card text-foreground shadow-card"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Multi-shipment
+              </button>
+            </div>
+
+            {selectedOrderNos.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearSelectedShipments}
+              >
+                Reset Pilihan
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <Input
+            placeholder="Cari Contact Order No, Customer No, atau Customer Name..."
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            icon={<Search className="h-4 w-4" />}
+          />
+
+          {selectedOrderNos.length > 0 && !selectionValidation.isValid && (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {selectionValidation.errorMessage}
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="data-table w-full border-collapse text-left text-xs">
+              <thead className="border-b border-border bg-muted/60 text-muted-foreground">
+                <tr>
+                  <th className="w-10 px-3 py-2">Pilih</th>
+                  <th className="px-3 py-2">Contact Order No</th>
+                  <th className="px-3 py-2">Customer No</th>
+                  <th className="px-3 py-2">Customer Name</th>
+                  <th className="px-3 py-2 text-right">SKU</th>
+                  <th className="px-3 py-2 text-right">Total Karton</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border bg-card">
+                {filteredShipments.map((shipment) => {
+                  const isSelected = selectedOrderNos.includes(shipment.contactOrderNo);
+                  return (
+                    <tr
+                      key={shipment.contactOrderNo}
+                      onClick={() => toggleOrderNo(shipment.contactOrderNo)}
+                      className={`cursor-pointer hover:bg-muted/30 ${
+                        isSelected ? "bg-primary/5" : ""
+                      }`}
+                    >
+                      <td className="px-3 py-2">
+                        <input
+                          type={shipmentMode === "single" ? "radio" : "checkbox"}
+                          name="selected-shipment"
+                          checked={isSelected}
+                          onChange={() => toggleOrderNo(shipment.contactOrderNo)}
+                          onClick={(event) => event.stopPropagation()}
+                          aria-label={`Pilih ${shipment.contactOrderNo}`}
+                        />
+                      </td>
+                      <td className="px-3 py-2 font-mono font-medium">
+                        {shipment.contactOrderNo}
+                      </td>
+                      <td className="px-3 py-2 font-mono">{shipment.customerNo}</td>
+                      <td className="px-3 py-2">{shipment.customerName}</td>
+                      <td className="px-3 py-2 text-right font-mono">{shipment.skuCount}</td>
+                      <td className="px-3 py-2 text-right font-mono">{shipment.totalQty}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {selectionValidation.isValid && aggregatedDemand.length > 0 && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <div>
+              <CardTitle>Kebutuhan SKU Terpilih</CardTitle>
+              <CardDescription>
+                Customer: {selectionValidation.customerName} ({selectionValidation.customerNo})
+              </CardDescription>
+            </div>
+            <Badge variant="success">Siap untuk Fase 3 (Optimasi)</Badge>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="data-table w-full border-collapse text-left text-xs">
+                <thead className="border-b border-border bg-muted/60 text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2">Product No</th>
+                    <th className="px-3 py-2 text-right">Total Karton</th>
+                    <th className="px-3 py-2">Rincian Contact Order No</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border bg-card">
+                  {aggregatedDemand.map((item) => (
+                    <tr key={item.productNo} className="hover:bg-muted/30">
+                      <td className="px-3 py-2 font-mono font-medium">{item.productNo}</td>
+                      <td className="px-3 py-2 text-right font-mono">{item.totalQty}</td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {item.byShipment
+                          .map((part) => `${part.contactOrderNo}: ${part.qty}`)
+                          .join(" | ")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

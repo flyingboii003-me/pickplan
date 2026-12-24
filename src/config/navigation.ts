@@ -33,8 +33,6 @@ export const navigation: NavGroup[] = [
         title: "Pilih Shipment",
         href: "/shipment",
         icon: ListChecks,
-        badge: "Fase 2",
-        disabled: true,
       },
       {
         title: "Rekomendasi Picking",

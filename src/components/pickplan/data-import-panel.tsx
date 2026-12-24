@@ -27,6 +27,8 @@ interface DataImportPanelProps<T> {
   requiredColumns: readonly string[];
   previewColumns: readonly PreviewColumn<T>[];
   pastePlaceholder: string;
+  initialRows?: IndexedImportRow<T>[];
+  initialValidation?: DatasetValidationResult | null;
   importFromBuffer: (buffer: ArrayBuffer) => TabularImportResult<T>;
   importFromText: (text: string) => TabularImportResult<T>;
   validateResult: (result: TabularImportResult<T>) => DatasetValidationResult;
@@ -40,6 +42,8 @@ export function DataImportPanel<T>({
   requiredColumns,
   previewColumns,
   pastePlaceholder,
+  initialRows = [],
+  initialValidation = null,
   importFromBuffer,
   importFromText,
   validateResult,
@@ -49,8 +53,8 @@ export function DataImportPanel<T>({
   const [mode, setMode] = useState<InputMode>("file");
   const [pastedText, setPastedText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
-  const [rows, setRows] = useState<IndexedImportRow<T>[]>([]);
-  const [validation, setValidation] = useState<DatasetValidationResult | null>(null);
+  const [rows, setRows] = useState<IndexedImportRow<T>[]>(initialRows);
+  const [validation, setValidation] = useState<DatasetValidationResult | null>(initialValidation);
   const [readError, setReadError] = useState<string | null>(null);
 
   function applyImport(result: TabularImportResult<T>) {

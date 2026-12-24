@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Badge, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
 import {
   importOutboundFromBuffer,
   importOutboundFromText,
@@ -9,16 +10,11 @@ import {
   importWmsFromText,
   OUTBOUND_REQUIRED_COLUMNS,
   WMS_REQUIRED_COLUMNS,
-  type IndexedImportRow,
 } from "@/modules/import";
-import {
-  validateOutboundAgainstWms,
-  validateOutboundImport,
-  validateWmsImport,
-  type DatasetValidationResult,
-} from "@/modules/validation";
+import { validateOutboundImport, validateWmsImport } from "@/modules/validation";
 import type { PlanOutboundRow, WmsInventoryRow } from "@/types";
 import { DataImportPanel, type PreviewColumn } from "./data-import-panel";
+import { usePickplan } from "./pickplan-provider";
 
 const WMS_PREVIEW_COLUMNS: readonly PreviewColumn<WmsInventoryRow>[] = [
   { header: "Location No", render: (row) => row.locationNo },
@@ -45,24 +41,22 @@ const OUTBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanOutboundRow>[] = [
 ];
 
 export function PickplanWorkspace() {
-  const [wmsRows, setWmsRows] = useState<IndexedImportRow<WmsInventoryRow>[]>([]);
-  const [wmsValidation, setWmsValidation] = useState<DatasetValidationResult | null>(null);
-  const [outboundRows, setOutboundRows] = useState<IndexedImportRow<PlanOutboundRow>[]>([]);
-  const [outboundValidation, setOutboundValidation] =
-    useState<DatasetValidationResult | null>(null);
+  const {
+    wmsRows,
+    wmsValidation,
+    outboundRows,
+    outboundValidation,
+    crossValidation,
+    stockResult,
+    shipments,
+    setWmsData,
+    setOutboundData,
+  } = usePickplan();
 
-  const crossValidation = useMemo(() => {
-    if (
-      !wmsValidation?.isValidStructure ||
-      !outboundValidation?.isValidStructure ||
-      wmsRows.length === 0 ||
-      outboundRows.length === 0
-    ) {
-      return null;
-    }
-
-    return validateOutboundAgainstWms(wmsRows, outboundRows);
-  }, [wmsRows, wmsValidation, outboundRows, outboundValidation]);
+  const canProceedToShipment =
+    Boolean(wmsValidation?.isValidStructure) &&
+    Boolean(outboundValidation?.isValidStructure) &&
+    shipments.length > 0;
 
   return (
     <div className="space-y-6">
@@ -72,13 +66,12 @@ export function PickplanWorkspace() {
           requiredColumns={WMS_REQUIRED_COLUMNS}
           previewColumns={WMS_PREVIEW_COLUMNS}
           pastePlaceholder={"Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State"}
+          initialRows={wmsRows}
+          initialValidation={wmsValidation}
           importFromBuffer={importWmsFromBuffer}
           importFromText={importWmsFromText}
           validateResult={validateWmsImport}
-          onDataChange={(rows, validation) => {
-            setWmsRows(rows);
-            setWmsValidation(validation);
-          }}
+          onDataChange={setWmsData}
         />
 
         <DataImportPanel
@@ -86,13 +79,12 @@ export function PickplanWorkspace() {
           requiredColumns={OUTBOUND_REQUIRED_COLUMNS}
           previewColumns={OUTBOUND_PREVIEW_COLUMNS}
           pastePlaceholder={"Contact Order No\tCustomer No\tCustomer Name\tProduct No\tQty"}
+          initialRows={outboundRows}
+          initialValidation={outboundValidation}
           importFromBuffer={importOutboundFromBuffer}
           importFromText={importOutboundFromText}
           validateResult={validateOutboundImport}
-          onDataChange={(rows, validation) => {
-            setOutboundRows(rows);
-            setOutboundValidation(validation);
-          }}
+          onDataChange={setOutboundData}
         />
       </div>
 
@@ -110,7 +102,7 @@ export function PickplanWorkspace() {
                 : "Semua SKU ditemukan di WMS"}
             </Badge>
           </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
+          <CardContent className="space-y-4 text-xs text-muted-foreground">
             {crossValidation.distinctMissingProductNos.length > 0 ? (
               <div className="space-y-1.5 text-foreground">
                 <p>
@@ -123,6 +115,33 @@ export function PickplanWorkspace() {
               </div>
             ) : (
               <p>Seluruh Product No pada Plan Outbound cocok dengan data WMS Inventory.</p>
+            )}
+
+            {stockResult && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span>
+                    Stok eligible:{" "}
+                    <strong className="text-foreground">
+                      {stockResult.eligibleGroups.length} grup lokasi
+                    </strong>{" "}
+                    ({stockResult.totalEligibleQty} karton)
+                  </span>
+                  <span>
+                    Shipment tersedia:{" "}
+                    <strong className="text-foreground">{shipments.length}</strong>
+                  </span>
+                </div>
+
+                {canProceedToShipment && (
+                  <Link href="/shipment">
+                    <Button size="sm">
+                      Pilih Shipment
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                )}
+              </div>
             )}
           </CardContent>
         </Card>

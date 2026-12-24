@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildEligibleStockGroups } from "../src/modules/inventory/index";
+import {
+  aggregateShipmentDemand,
+  groupOutboundShipments,
+  validateShipmentSelection,
+} from "../src/modules/shipment/index";
+import type { PlanOutboundRow, WmsInventoryRow } from "../src/types";
+
+test("filter kelayakan hanya menerima Product State Normal, Grade (200) Finished Goods, dan Available Qty > 0", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 12,
+      remainQty: 15,
+      piPlanQty: 3,
+      pwPlanQty: 2,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+      invenNo: "INV-1",
+      lotNo: "LOT-1",
+      palletNo: "PAL-1",
+    },
+    {
+      locationNo: "NK-01-2",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 10,
+      productGrade: "(200) Finished Goods",
+      productState: "Hold",
+    },
+    {
+      locationNo: "NK-01-3",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 10,
+      productGrade: "Raw Material",
+      productState: "Normal",
+    },
+    {
+      locationNo: "NK-01-4",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 0,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleRowCount, 1);
+  assert.equal(result.ineligibleRowCount, 3);
+  assert.equal(result.totalEligibleQty, 12);
+  // Available Qty digunakan langsung tanpa mengurangi PI Plan Qty lagi
+  assert.equal(result.eligibleGroups[0].availableQty, 12);
+});
+
+test("agregasi stok menggabungkan Product No dan Location No yang sama serta menjaga ketertelusuran sumber", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 8,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+      invenNo: "INV-1",
+      lotNo: "LOT-A",
+      palletNo: "PAL-1",
+    },
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 7,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+      invenNo: "INV-2",
+      lotNo: "LOT-B",
+      palletNo: "PAL-2",
+    },
+    {
+      locationNo: "NL-02-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 5,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+      invenNo: "INV-3",
+      lotNo: "LOT-C",
+      palletNo: "PAL-3",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleGroups.length, 2);
+  assert.equal(result.eligibleGroups[0].availableQty, 15);
+  assert.equal(result.eligibleGroups[0].sources.length, 2);
+  assert.equal(result.eligibleGroups[0].sources[1].palletNo, "PAL-2");
+  assert.equal(result.eligibleGroups[1].locationNo, "NL-02-1");
+});
+
+test("pengelompokan shipment, validasi multi-shipment Customer No, dan agregasi demand menjaga Contact Order No", () => {
+  const outbound: PlanOutboundRow[] = [
+    {
+      contactOrderNo: "CO-001",
+      customerNo: "CUST-A",
+      customerName: "PT Alpha",
+      productNo: "SKU-001",
+      qty: 10,
+    },
+    {
+      contactOrderNo: "CO-001",
+      customerNo: "CUST-A",
+      customerName: "PT Alpha",
+      productNo: "SKU-002",
+      qty: 5,
+    },
+    {
+      contactOrderNo: "CO-002",
+      customerNo: "CUST-A",
+      customerName: "PT Alpha",
+      productNo: "SKU-001",
+      qty: 12,
+    },
+    {
+      contactOrderNo: "CO-003",
+      customerNo: "CUST-B",
+      customerName: "PT Beta",
+      productNo: "SKU-001",
+      qty: 8,
+    },
+  ];
+
+  const shipments = groupOutboundShipments(outbound);
+  assert.equal(shipments.length, 3);
+
+  const singleValid = validateShipmentSelection([shipments[0]], "single");
+  assert.equal(singleValid.isValid, true);
+
+  const multiValid = validateShipmentSelection([shipments[0], shipments[1]], "multi");
+  assert.equal(multiValid.isValid, true);
+  assert.equal(multiValid.customerNo, "CUST-A");
+
+  const multiDifferentCustomer = validateShipmentSelection(
+    [shipments[0], shipments[2]],
+    "multi",
+  );
+  assert.equal(multiDifferentCustomer.isValid, false);
+
+  const aggregated = aggregateShipmentDemand([shipments[0], shipments[1]]);
+  const sku1 = aggregated.find((item) => item.productNo === "SKU-001");
+  assert.equal(sku1?.totalQty, 22);
+  assert.deepEqual(sku1?.byShipment, [
+    { contactOrderNo: "CO-001", productNo: "SKU-001", qty: 10 },
+    { contactOrderNo: "CO-002", productNo: "SKU-001", qty: 12 },
+  ]);
+});
