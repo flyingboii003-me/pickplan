@@ -24,6 +24,7 @@ export interface ParsedLocation {
   rackingPosition: number | null;
   level: number | null;
   stagingArea?: "A" | "B" | "C";
+  stagingPosition: string | null;
   isDoubleDeep: boolean;
   isDeep: boolean;
 }
