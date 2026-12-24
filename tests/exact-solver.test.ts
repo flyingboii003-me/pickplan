@@ -207,6 +207,50 @@ test("exact solver excludes locations that only contain unrequested SKUs", () =>
   assert.equal(result.selectedLocations.some((location) => location.includes("OTHER")), false);
 });
 
+test("single-SKU solver finds the minimum location count without combinatorial branching", () => {
+  const stockGroups: EligibleStockGroup[] = Array.from({ length: 50 }, (_, index) =>
+    stock(
+      "SKU-A",
+      `NM-${String(index + 1).padStart(2, "0")}-01`,
+      "NM",
+      index < 30 ? 30 : 10,
+      1,
+      index + 1,
+    ),
+  );
+
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups,
+    demand: [demand("SKU-A", 724)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 724);
+  assert.equal(result.locationCount, 25);
+  const tierProfile = result && solveGlobalExactPicking({
+    stockGroups,
+    demand: [demand("SKU-A", 724)],
+  }).profiling.pairProfiles.find((pair) => pair.mainPairIndex === 2)?.tiers[0];
+  assert.ok(tierProfile);
+  assert.ok(tierProfile.visitedNodes < 2000);
+});
+
+test("single-SKU optimization preserves minimum-level and minimum-position tie-breaks", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups: [
+      stock("SKU-A", "NM-01-01", "NM", 6, 2, 1),
+      stock("SKU-A", "NM-02-01", "NM", 4, 1, 5),
+      stock("SKU-A", "NM-03-01", "NM", 6, 1, 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.locationCount, 2);
+  assert.deepEqual(result.selectedLocations, ["NM-01-01", "NM-03-01"]);
+});
+
 test("global solver evaluates all nine main clusters", () => {
   const result = solveGlobalExactPicking({
     stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
