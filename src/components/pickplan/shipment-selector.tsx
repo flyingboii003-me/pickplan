@@ -38,6 +38,7 @@ export function ShipmentSelector() {
 
   const recommendationKey = [
     [...selectedOrderNos].sort().join(","),
+    JSON.stringify(aggregatedDemand),
     stockResult ? JSON.stringify(stockResult.eligibleGroups) : "",
   ].join("|");
 
