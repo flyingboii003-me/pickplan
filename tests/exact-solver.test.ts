@@ -172,6 +172,41 @@ test("source quantities are not duplicated across multiple shipments", () => {
   );
 });
 
+test("exact solver excludes locations that only contain unrequested SKUs", () => {
+  const stockGroups: EligibleStockGroup[] = [];
+
+  for (let index = 1; index <= 3000; index += 1) {
+    stockGroups.push(
+      stock(
+        "SKU-OTHER",
+        `NK-OTHER-${String(index).padStart(4, "0")}`,
+        "NK",
+        1,
+        1,
+        index,
+      ),
+    );
+  }
+
+  const requiredDemand = Array.from({ length: 8 }, (_, index) => {
+    const productNo = `SKU-REQ-${index + 1}`;
+    stockGroups.push(
+      stock(productNo, `NK-REQ-${index + 1}`, "NK", 5, 1, index + 1),
+    );
+    return demand(productNo, 5);
+  });
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups,
+    demand: requiredDemand,
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 8);
+  assert.equal(result.selectedLocations.some((location) => location.includes("OTHER")), false);
+});
+
 test("global solver evaluates all nine main clusters", () => {
   const result = solveGlobalExactPicking({
     stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
