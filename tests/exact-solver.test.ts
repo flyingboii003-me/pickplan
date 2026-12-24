@@ -251,6 +251,34 @@ test("single-SKU optimization preserves minimum-level and minimum-position tie-b
   assert.deepEqual(result.selectedLocations, ["NM-01-01", "NM-03-01"]);
 });
 
+test("multi-SKU lower bound uses cumulative best stock quantities", () => {
+  const stockGroups = [
+    stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+    stock("SKU-B", "NK-01-01", "NK", 1, 1, 1),
+    stock("SKU-A", "NK-02-01", "NK", 1, 1, 2),
+    stock("SKU-A", "NK-03-01", "NK", 1, 1, 3),
+  ];
+
+  const result = solveGlobalExactPicking({
+    stockGroups,
+    demand: [demand("SKU-A", 12), demand("SKU-B", 1)],
+  });
+
+  assert.equal(result.recommendation.isComplete, true);
+  assert.equal(result.recommendation.locationCount, 3);
+  assert.deepEqual(
+    result.recommendation.selectedLocations,
+    ["NK-01-01", "NK-02-01", "NK-03-01"],
+  );
+
+  const pairOneTier = result.profiling.pairProfiles
+    .find((pair) => pair.mainPairIndex === 1)
+    ?.tiers.find((tier) => tier.tier === 0);
+  assert.ok(pairOneTier);
+  assert.equal(pairOneTier.visitedNodes, 1);
+  assert.ok(pairOneTier.tieBreakPruned > 0);
+});
+
 test("global solver evaluates all nine main clusters", () => {
   const result = solveGlobalExactPicking({
     stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
