@@ -1,6 +1,7 @@
 import {
   ClipboardCheck,
   FileSpreadsheet,
+  Package,
   History,
   ListChecks,
   Route,
@@ -28,6 +29,11 @@ export const navigation: NavGroup[] = [
         title: "Impor & Validasi",
         href: "/",
         icon: FileSpreadsheet,
+      },
+      {
+        title: "Stock",
+        href: "/stock",
+        icon: Package,
       },
       {
         title: "Pilih Shipment",
