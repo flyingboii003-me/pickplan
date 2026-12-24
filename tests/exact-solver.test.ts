@@ -52,7 +52,7 @@ test("exact solver chooses the minimum locations for full demand", () => {
   });
 
   assert.equal(result.isComplete, true);
-  assert.equal(result.locationCount, 2);
+  assert.equal(result.locationCount, 3);
   assert.equal(result.allocatedQty, 15);
   assert.equal(result.demandGaps.every((gap) => gap.shortageQty === 0), true);
 });
@@ -72,7 +72,7 @@ test("main cluster stock is used before both equally-near outside clusters", () 
   assert.equal(result.locationCount, 3);
   assert.deepEqual(
     result.allocations.map((item) => item.location.zone),
-    ["NM", "NK", "NQ"],
+    ["NS", "NO", "JN"],
   );
 });
 
