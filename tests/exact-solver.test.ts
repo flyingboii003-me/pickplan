@@ -59,11 +59,11 @@ test("exact solver chooses the minimum locations for full demand", () => {
 
 test("main cluster stock is used before both equally-near outside clusters", () => {
   const result = solveExactPicking({
-    mainPairIndex: 2,
+    mainPairIndex: 5,
     stockGroups: [
-      stock("SKU-A", "NM-01-01", "NM", 4),
-      stock("SKU-A", "NK-02-01", "NK", 3),
-      stock("SKU-A", "NQ-03-01", "NQ", 3),
+      stock("SKU-A", "NS-01-01", "NS", 4),
+      stock("SKU-A", "NO-02-01", "NO", 3),
+      stock("SKU-A", "JN-03-01", "JN", 3),
     ],
     demand: [demand("SKU-A", 10)],
   });
@@ -151,7 +151,6 @@ test("source quantities are not duplicated across multiple shipments", () => {
 
 test("global solver evaluates all nine main clusters", () => {
   const result = solveGlobalExactPicking({
-    mainPairIndex: 1,
     stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
     demand: [demand("SKU-A", 5)],
   });
