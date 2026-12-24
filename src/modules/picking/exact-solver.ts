@@ -394,6 +394,14 @@ function findMinimumCoveringLocations(
         candidates.push(index);
         availableQty += qty;
         maximumFromOneLocation = Math.max(maximumFromOneLocation, qty);
+        minimumAvailableLevel = Math.min(
+          minimumAvailableLevel,
+          locations[index].level,
+        );
+        minimumAvailableRackingPosition = Math.min(
+          minimumAvailableRackingPosition,
+          locations[index].rackingPosition,
+        );
       }
 
       if (availableQty < remainingQty || maximumFromOneLocation <= 0) return;
@@ -425,6 +433,34 @@ function findMinimumCoveringLocations(
     if (selected.length + minimumAdditionalLocations > bestEvaluation.locationCount) {
       return;
     }
+
+    if (selected.length + minimumAdditionalLocations === bestEvaluation.locationCount) {
+      const currentLowestLevel = selected.reduce(
+        (minimum, location) => Math.min(minimum, location.level),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const currentLowestRackingPosition = selected.reduce(
+        (minimum, location) => Math.min(minimum, location.rackingPosition),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const bestPossibleLowestLevel = Math.min(
+        currentLowestLevel,
+        minimumAvailableLevel,
+      );
+
+      if (bestPossibleLowestLevel > bestEvaluation.lowestLevel) return;
+      if (bestPossibleLowestLevel === bestEvaluation.lowestLevel) {
+        const bestPossibleLowestRackingPosition = Math.min(
+          currentLowestRackingPosition,
+          minimumAvailableRackingPosition,
+        );
+        if (
+          bestPossibleLowestRackingPosition >=
+          bestEvaluation.lowestRackingPosition
+        ) return;
+      }
+    }
+
     if (!pivotCandidates || pivotCandidates.length === 0) return;
 
     const pivotSku = pivotProductNo;
