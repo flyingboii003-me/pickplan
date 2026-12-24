@@ -26,7 +26,7 @@ Untuk pasangan utama, cluster berisi pasangan utama ditambah satu pasangan sebel
 Cluster adalah prioritas pencarian, bukan batas keras alokasi. Jika kebutuhan belum terpenuhi, stok eligible di luar cluster tetap dapat dipakai.
 
 ## 4. Ambang perluasan pencarian
-Evaluasi area outbound NK–NL terlebih dahulu. Hitung jumlah Product No berbeda yang dibutuhkan shipment dan memiliki stok eligible > 0 di area/cluster. Jika jumlahnya minimal 3 SKU, pencarian tidak diperluas lebih jauh. Jika kurang dari 3 SKU, perluas pencarian. SKU tetap dihitung jika stok tersedia tetapi tidak cukup untuk memenuhi seluruh kebutuhan SKU tersebut.
+Evaluasi alternatif main cluster NK–NL terlebih dahulu. Untuk setiap alternatif main cluster yang dinilai oleh Global Optimization, hitung jumlah Product No berbeda yang dibutuhkan shipment dan memiliki stok eligible > 0 di dalam cluster utama tersebut. Jika jumlahnya minimal 3 SKU, pencarian stok untuk alternatif itu tidak diperluas ke luar cluster utama. Jika kurang dari 3 SKU, pencarian boleh diperluas ke tier luar berdasarkan jarak. SKU tetap dihitung jika stok tersedia tetapi tidak cukup untuk memenuhi seluruh kebutuhan SKU tersebut. Ambang ini hanya mengatur perluasan pencarian stok; ambang ini tidak menghentikan evaluasi sembilan alternatif main cluster.
 
 ## 5. Skor
 Semua komponen berada pada rentang 0–1.
@@ -63,14 +63,15 @@ Skenario S1–S6 pada dokumen optimasi menjadi acuan pengujian regresi. Implemen
 Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu membandingkan sembilan alternatif cluster menggunakan Final Score.
 
 - Lokasi di dalam cluster utama berada pada tier prioritas pertama.
-- Jika kebutuhan belum terpenuhi, solver memperluas pilihan ke tier cluster luar berdasarkan jarak dari rentang cluster utama.
+- Pada setiap alternatif main cluster, solver menghitung jumlah SKU wajib berbeda yang memiliki stok eligible di cluster utama. Jika jumlahnya minimal 3 SKU, kandidat lokasi dibatasi pada cluster utama. Jika kurang dari 3 SKU, solver boleh memperluas pilihan ke tier cluster luar berdasarkan jarak dari rentang cluster utama.
+- Ambang tiga SKU hanya membatasi perluasan stok pada masing-masing alternatif; Global Optimization tetap mengevaluasi seluruh sembilan main cluster.
 - Kedua sisi dengan jarak sama berada pada tier yang sama dan dapat digunakan bersamaan.
 - Alokasi dikonsumsi dari tier terdekat terlebih dahulu. Jika stok tier cluster utama secara agregat cukup, lokasi luar cluster tidak digunakan.
 - Untuk setiap tier, solver mengevaluasi subset lokasi secara exhaustive dan memilih jumlah lokasi minimum yang dapat mengambil seluruh stok tier yang masih dibutuhkan (dibatasi oleh sisa demand). Tier berikutnya hanya diperiksa jika sisa demand belum terpenuhi. Jika stok seluruh tier tidak cukup, hasil berupa alokasi parsial.
 - Zone Distance Score tetap menggunakan Pair Index main cluster, bukan zona lokasi yang akhirnya terpakai.
 - Alokasi tetap dipecah kembali berdasarkan Contact Order No dan menyertakan rincian sumber stok.
 
-Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi. Ambang perluasan tiga SKU tetap tersedia pada aturan Fase 3.1; integrasi ambang tersebut ke alur pemilihan kandidat perlu diverifikasi bersama alur aplikasi sebelum dianggap selesai.
+Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi.
 
 ## 10. Batasan tahap
-Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi solver Fase 3.2. Solver exact tersedia pada modul picking; integrasi ambang perluasan tiga SKU ke alur pemilihan kandidat, antarmuka rekomendasi, PDF, penyimpanan riwayat, dan integrasi database masih merupakan pekerjaan lanjutan.
+Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi solver Fase 3.2. Solver exact dan ambang perluasan tiga SKU tersedia pada modul picking. Integrasi ke antarmuka rekomendasi, PDF, penyimpanan riwayat, dan database masih merupakan pekerjaan lanjutan.
