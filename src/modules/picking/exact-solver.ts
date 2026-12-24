@@ -268,6 +268,38 @@ function buildResult(
  * All locations in an equal-distance tier are eligible together; selected
  * locations are consumed from the main cluster outward.
  */
+function findMinimumCoveringLocations(
+  locations: LocationCandidate[],
+  demand: DemandItem[],
+): LocationCandidate[] {
+  let best: CandidateEvaluation | null = null;
+  const selected: LocationCandidate[] = [];
+
+  const search = (index: number): void => {
+    const current = evaluateLocations(selected, demand);
+    const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
+    if (current.allocatedQty === totalDemandQty) {
+      if (compareEvaluations(current, best, totalDemandQty) < 0) best = current;
+      return;
+    }
+    if (index >= locations.length) return;
+    if (best && selected.length >= best.locationCount) return;
+
+    selected.push(locations[index]);
+    search(index + 1);
+    selected.pop();
+    search(index + 1);
+  };
+
+  search(0);
+  return best?.locations ?? [];
+}
+
+/**
+ * Exact location selection with strict tier priority:
+ * a farther tier is considered only when the closer tier's total stock cannot
+ * satisfy the remaining demand. Both sides at the same distance share a tier.
+ */
 export function solveExactPicking(input: ExactPickingInput): ExactPickingResult {
   const demand: DemandItem[] = input.demand
     .map((item) => ({
@@ -283,49 +315,62 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
 
   const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
   const locations = buildLocationCandidates(input.stockGroups, input.mainPairIndex);
+  const selectedLocations: LocationCandidate[] = [];
+  const remainingByProduct = new Map(
+    demand.map((item) => [item.productNo, item.totalQty]),
+  );
 
-  if (demand.length === 0 || locations.length === 0) {
-    return buildResult(input.mainPairIndex, demand, {
-      locations: [],
-      allocatedByProduct: new Map(),
-      allocatedQty: 0,
-      locationCount: 0,
-      lowestLevel: Number.MAX_SAFE_INTEGER,
-      lowestRackingPosition: Number.MAX_SAFE_INTEGER,
-    });
+  const tiers = [...new Set(locations.map((location) => location.tier))].sort((a, b) => a - b);
+
+  for (const tier of tiers) {
+    const tierLocations = locations.filter((location) => location.tier === tier);
+    const remainingDemand = demand
+      .map((item) => ({
+        ...item,
+        totalQty: remainingByProduct.get(item.productNo) ?? 0,
+      }))
+      .filter((item) => item.totalQty > 0);
+    if (remainingDemand.length === 0) break;
+
+    const tierStock = new Map<string, number>();
+    for (const location of tierLocations) {
+      for (const [productNo, qty] of location.stocks) {
+        tierStock.set(productNo, (tierStock.get(productNo) ?? 0) + qty);
+      }
+    }
+
+    const tierCanComplete = remainingDemand.every(
+      (item) => (tierStock.get(item.productNo) ?? 0) >= item.totalQty,
+    );
+
+    if (tierCanComplete) {
+      selectedLocations.push(...findMinimumCoveringLocations(tierLocations, remainingDemand));
+      for (const item of remainingDemand) remainingByProduct.set(item.productNo, 0);
+      break;
+    }
+
+    const relevantLocations = tierLocations.filter((location) =>
+      [...location.stocks].some(([productNo, qty]) =>
+        qty > 0 && (remainingByProduct.get(productNo) ?? 0) > 0,
+      ),
+    );
+    selectedLocations.push(...relevantLocations);
+
+    for (const item of remainingDemand) {
+      const available = tierStock.get(item.productNo) ?? 0;
+      remainingByProduct.set(
+        item.productNo,
+        Math.max(0, item.totalQty - available),
+      );
+    }
   }
 
-  let best: CandidateEvaluation | null = null;
-  const selected: LocationCandidate[] = [];
-
-  const search = (index: number): void => {
-    const current = evaluateLocations(selected, demand);
-    if (current.allocatedQty === totalDemandQty) {
-      if (compareEvaluations(current, best, totalDemandQty) < 0) best = current;
-      return;
-    }
-
-    if (index >= locations.length) {
-      if (compareEvaluations(current, best, totalDemandQty) < 0) best = current;
-      return;
-    }
-
-    // Once a complete plan exists, a same-size incomplete branch cannot improve it.
-    if (
-      best &&
-      best.allocatedQty === totalDemandQty &&
-      selected.length >= best.locationCount
-    ) return;
-
-    selected.push(locations[index]);
-    search(index + 1);
-    selected.pop();
-    search(index + 1);
+  const evaluation = evaluateLocations(selectedLocations, demand);
+  const result = buildResult(input.mainPairIndex, demand, evaluation);
+  return {
+    ...result,
+    totalDemandQty,
   };
-
-  search(0);
-  const evaluation = best ?? evaluateLocations([], demand);
-  return buildResult(input.mainPairIndex, demand, evaluation);
 }
 
 export interface GlobalExactPickingInput {
