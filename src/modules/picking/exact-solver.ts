@@ -156,6 +156,7 @@ function compareEvaluations(
     {
       locationCount: right.locationCount,
       lowestLevel: right.lowestLevel,
+      lowestRackingPosition: right.lowestLevel,
       lowestRackingPosition: right.lowestRackingPosition,
     },
   );
@@ -273,18 +274,20 @@ function findMinimumCoveringLocations(
   locations: LocationCandidate[],
   demand: DemandItem[],
 ): LocationCandidate[] {
-  let best: CandidateEvaluation | null = null;
+  const best: { evaluation: CandidateEvaluation | null } = { evaluation: null };
   const selected: LocationCandidate[] = [];
 
   const search = (index: number): void => {
     const current = evaluateLocations(selected, demand);
     const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
     if (current.allocatedQty === totalDemandQty) {
-      if (compareEvaluations(current, best, totalDemandQty) < 0) best = current;
+      if (compareEvaluations(current, best.evaluation, totalDemandQty) < 0) {
+        best.evaluation = current;
+      }
       return;
     }
     if (index >= locations.length) return;
-    if (best && selected.length >= best.locationCount) return;
+    if (best.evaluation && selected.length >= best.evaluation.locationCount) return;
 
     selected.push(locations[index]);
     search(index + 1);
@@ -293,7 +296,7 @@ function findMinimumCoveringLocations(
   };
 
   search(0);
-  return best?.locations ?? [];
+  return best.evaluation?.locations ?? [];
 }
 
 /**
