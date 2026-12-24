@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { EligibleStockGroup } from "../src/types";
-import { solveExactPicking } from "../src/modules/picking/exact-solver";
+import { solveExactPicking, solveGlobalExactPicking } from "../src/modules/picking/exact-solver";
 import type { AggregatedSkuDemand } from "../src/modules/shipment/shipment-planner";
 
 function stock(
@@ -104,4 +104,59 @@ test("DN is included in the ninth main cluster", () => {
 
   assert.equal(result.isComplete, true);
   assert.ok(result.clusterZones.includes("DN"));
+});
+
+test("main cluster stock prevents unnecessary use of farther locations", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 5,
+    stockGroups: [
+      stock("SKU-A", "NS-01-01", "NS", 10),
+      stock("SKU-A", "NO-02-01", "NO", 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.deepEqual(result.selectedLocations, ["NS-01-01"]);
+});
+
+test("source quantities are not duplicated across multiple shipments", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [{
+      ...stock("SKU-A", "NK-01-01", "NK", 10),
+      sources: [
+        { invenNo: "INV-1", availableQty: 6 },
+        { invenNo: "INV-2", availableQty: 4 },
+      ],
+    }],
+    demand: [{
+      productNo: "SKU-A",
+      totalQty: 10,
+      byShipment: [
+        { contactOrderNo: "CO-1", productNo: "SKU-A", qty: 4 },
+        { contactOrderNo: "CO-2", productNo: "SKU-A", qty: 6 },
+      ],
+    }],
+  });
+
+  assert.equal(result.allocatedQty, 10);
+  assert.equal(
+    result.allocations.reduce(
+      (sum, allocation) => sum + allocation.sources.reduce((sourceSum, source) => sourceSum + source.availableQty, 0),
+      0,
+    ),
+    10,
+  );
+});
+
+test("global solver evaluates all nine main clusters", () => {
+  const result = solveGlobalExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(result.alternatives.length, 9);
+  assert.equal(result.recommendation.mainPairIndex, 1);
+  assert.equal(result.recommendation.isComplete, true);
 });
