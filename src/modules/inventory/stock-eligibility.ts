@@ -48,7 +48,7 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
     const productNo = row.productNo.trim();
     const locationKey =
       parsedLocation.locationType === "staging"
-        ? "STG-" + parsedLocation.stagingArea
+        ? `STG-${parsedLocation.stagingArea}-${parsedLocation.stagingPosition}`
         : [
             parsedLocation.zone,
             parsedLocation.rackingPosition,
