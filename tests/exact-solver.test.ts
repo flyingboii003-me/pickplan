@@ -216,6 +216,16 @@ test("global solver evaluates all nine main clusters", () => {
   assert.equal(result.alternatives.length, 9);
   assert.equal(result.recommendation.mainPairIndex, 1);
   assert.equal(result.recommendation.isComplete, true);
+  assert.equal(result.profiling.pairProfiles.length, 9);
+  assert.ok(result.profiling.totalMs >= 0);
+  assert.ok(result.profiling.pairProfiles.every((pair) =>
+    pair.tiers.every((tier) =>
+      tier.visitedNodes >= 0 &&
+      tier.maxDepth >= 0 &&
+      tier.feasibleSolutions >= 0 &&
+      tier.candidateLocationsPerSku.every((count) => count >= 0),
+    ),
+  ));
 });
 
 test("DN is available in the cluster centered at pair eight", () => {
