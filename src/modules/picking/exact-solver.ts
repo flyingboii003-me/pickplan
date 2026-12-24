@@ -187,12 +187,12 @@ function splitSourceAllocation(
 
 function buildResult(
   mainPairIndex: number,
-  stockGroups: EligibleStockGroup[],
   demand: DemandItem[],
   evaluation: CandidateEvaluation,
 ): ExactPickingResult {
   const allocations: PickingAllocation[] = [];
   const allocatedByProduct = new Map<string, number>();
+  const sourceRemaining = new WeakMap<EligibleStockGroup, number[]>();
 
   for (const location of evaluation.locations) {
     for (const group of location.groups) {
@@ -209,6 +209,8 @@ function buildResult(
       );
 
       let shipmentRemaining = qty;
+      const remainingSources = sourceRemaining.get(group) ?? group.sources.map((source) => source.availableQty);
+      sourceRemaining.set(group, remainingSources);
       const itemDemand = demand.find((item) => item.productNo === group.productNo);
       for (const shipment of itemDemand?.byShipment ?? []) {
         if (shipmentRemaining <= 0) break;
@@ -229,7 +231,7 @@ function buildResult(
           locationNo: group.locationNo,
           location: group.location,
           qty: shipmentQty,
-          sources: splitSourceAllocation(group, shipmentQty),
+          sources: splitSourceAllocation(group, shipmentQty, remainingSources),
         });
         shipmentRemaining -= shipmentQty;
       }
@@ -261,7 +263,7 @@ function buildResult(
     locationCount: selectedLocations.length,
     totalDemandQty: demand.reduce((sum, item) => sum + item.totalQty, 0),
     allocatedQty: allocations.reduce((sum, item) => sum + item.qty, 0),
-    isComplete: demandGaps.every((gap) => gap.shortageQty === 0),
+    isComplete: demand.length > 0 && demandGaps.every((gap) => gap.shortageQty === 0),
   };
 }
 
@@ -287,7 +289,7 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   const locations = buildLocationCandidates(input.stockGroups, input.mainPairIndex);
 
   if (demand.length === 0 || locations.length === 0) {
-    return buildResult(input.mainPairIndex, input.stockGroups, demand, {
+    return buildResult(input.mainPairIndex, demand, {
       locations: [],
       allocatedByProduct: new Map(),
       allocatedQty: 0,
@@ -354,5 +356,5 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   search(0);
 
   const evaluation = best ?? evaluateLocations([], demand);
-  return buildResult(input.mainPairIndex, input.stockGroups, demand, evaluation);
+  return buildResult(input.mainPairIndex, demand, evaluation);
 }
