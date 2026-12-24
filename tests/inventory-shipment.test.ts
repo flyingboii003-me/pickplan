@@ -209,3 +209,69 @@ test("pengelompokan shipment, validasi multi-shipment Customer No, dan agregasi 
     { contactOrderNo: "CO-002", productNo: "SKU-001", qty: 12 },
   ]);
 });
+
+
+test("parser mengenali tiga lokasi staging dan tetap membedakannya dari lokasi rak", () => {
+  const stagingA = parseLocationNo("STG A");
+  const stagingB = parseLocationNo("STG B");
+  const stagingC = parseLocationNo("STG C");
+
+  assert.equal(stagingA?.locationType, "staging");
+  assert.equal(stagingA?.stagingArea, "A");
+  assert.equal(stagingB?.stagingArea, "B");
+  assert.equal(stagingC?.stagingArea, "C");
+  assert.equal(stagingA?.rackingPosition, null);
+  assert.equal(stagingA?.level, null);
+  assert.equal(parseLocationNo("STG D"), null);
+  assert.equal(parseLocationNo("STGA"), null);
+  assert.equal(parseLocationNo("NK-01-1")?.locationType, "rack");
+});
+
+test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "STG A",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 5,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "STG B",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 7,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "STG C",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 9,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "stg a",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 3,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleGroups.length, 3);
+  assert.deepEqual(
+    result.eligibleGroups.map((group) => [group.location.stagingArea, group.availableQty]),
+    [
+      ["A", 8],
+      ["B", 7],
+      ["C", 9],
+    ],
+  );
+  assert.equal(result.invalidLocationRowCount, 0);
+});
