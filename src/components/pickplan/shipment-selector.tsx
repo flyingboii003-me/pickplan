@@ -13,7 +13,10 @@ import {
   CardTitle,
   Input,
 } from "@/components/ui";
-import type { GlobalExactPickingResult } from "@/modules/picking";
+import type {
+  GlobalExactPickingProgress,
+  GlobalExactPickingResult,
+} from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
 export function ShipmentSelector() {
@@ -36,6 +39,7 @@ export function ShipmentSelector() {
     result: GlobalExactPickingResult;
   } | null>(null);
   const [isGeneratingRecommendation, setIsGeneratingRecommendation] = useState(false);
+  const [recommendationProgress, setRecommendationProgress] = useState<string | null>(null);
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   const solverWorkerRef = useRef<Worker | null>(null);
 
@@ -66,6 +70,7 @@ export function ShipmentSelector() {
 
     solverWorkerRef.current?.terminate();
     setIsGeneratingRecommendation(true);
+    setRecommendationProgress("Menyiapkan optimasi...");
     setRecommendationError(null);
     setGeneratedRecommendation(null);
 
@@ -85,6 +90,7 @@ export function ShipmentSelector() {
           solverWorkerRef.current = null;
         }
         setIsGeneratingRecommendation(false);
+        setRecommendationProgress(null);
 
         if ("error" in event.data) {
           setRecommendationError(event.data.error);
@@ -103,6 +109,7 @@ export function ShipmentSelector() {
           solverWorkerRef.current = null;
         }
         setIsGeneratingRecommendation(false);
+        setRecommendationProgress(null);
         setRecommendationError(
           "Proses optimasi gagal dijalankan. Silakan coba kembali.",
         );
@@ -115,6 +122,7 @@ export function ShipmentSelector() {
     } catch {
       solverWorkerRef.current = null;
       setIsGeneratingRecommendation(false);
+      setRecommendationProgress(null);
       setRecommendationError(
         "Web Worker tidak dapat dijalankan pada browser ini.",
       );
@@ -331,6 +339,11 @@ export function ShipmentSelector() {
             </div>
           </CardHeader>
           <CardContent>
+            {isGeneratingRecommendation && recommendationProgress && (
+              <p role="status" className="mb-3 text-xs text-muted-foreground">
+                {recommendationProgress}
+              </p>
+            )}
             {recommendationError && (
               <div
                 role="alert"
