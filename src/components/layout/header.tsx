@@ -10,7 +10,9 @@ import {
   Search,
   ShieldCheck,
   Sun,
+  X,
 } from "lucide-react";
+import { usePickplan } from "@/components/pickplan/pickplan-provider";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -21,7 +23,7 @@ interface HeaderProps {
 
 export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const { stockSearchQuery, setStockSearchQuery } = usePickplan();
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -30,15 +32,16 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
         event.preventDefault();
         setSearchOpen(true);
       }
+      if (event.key === "Escape") {
+        setSearchOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useEffect(() => {
-    if (searchOpen) {
-      inputRef.current?.focus();
-    }
+    if (searchOpen) inputRef.current?.focus();
   }, [searchOpen]);
 
   function toggleTheme() {
@@ -84,22 +87,34 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
         <div className="flex-1">
           {searchOpen ? (
             <div className="flex h-10 max-w-xl items-center gap-2 rounded-xl border border-primary/30 bg-background px-3 shadow-card ring-4 ring-primary/10">
-              <Search className="h-4 w-4 text-muted-foreground" />
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <input
                 ref={inputRef}
                 type="text"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Cari menu, shipment, atau SKU..."
+                value={stockSearchQuery}
+                onChange={(event) => setStockSearchQuery(event.target.value)}
+                placeholder="Cari seluruh informasi stock..."
+                aria-label="Cari seluruh informasi stock"
                 className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                onBlur={() => setSearchOpen(false)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setSearchQuery("");
-                    setSearchOpen(false);
-                  }
-                }}
               />
+              {stockSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setStockSearchQuery("")}
+                  className="rounded p-1 text-muted-foreground hover:text-foreground"
+                  aria-label="Hapus pencarian"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSearchOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                aria-label="Tutup pencarian"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           ) : (
             <button
@@ -109,7 +124,7 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
             >
               <Search className="h-4 w-4" />
               <span className="hidden flex-1 text-left sm:inline">
-                Cari menu, shipment, atau SKU...
+                {stockSearchQuery || "Cari seluruh informasi stock..."}
               </span>
               <kbd className="ml-auto hidden rounded-md border border-border bg-muted px-1.5 py-0.5 text-2xs font-semibold sm:inline">
                 Ctrl K
