@@ -1,6 +1,11 @@
 import type { ClusterScore, EligibleStockGroup, PickingAllocation, SkuDemandGap } from "@/types";
 import type { AggregatedSkuDemand } from "@/modules/shipment/shipment-planner";
-import {\n  calculateClusterScore,\n  compareAllocationTieBreak,\n  getPairIndex,\n  getZoneCluster,\n} from "./optimization-rules";
+import {
+  calculateClusterScore,
+  compareAllocationTieBreak,
+  getPairIndex,
+  getZoneCluster,
+} from "./optimization-rules";
 
 export interface ExactPickingInput {
   mainPairIndex: number;
@@ -323,7 +328,12 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   return buildResult(input.mainPairIndex, demand, evaluation);
 }
 
-export interface GlobalExactPickingInput {\n  stockGroups: EligibleStockGroup[];\n  demand: AggregatedSkuDemand[];\n}\n\nexport interface GlobalExactPickingResult {
+export interface GlobalExactPickingInput {
+  stockGroups: EligibleStockGroup[];
+  demand: AggregatedSkuDemand[];
+}
+
+export interface GlobalExactPickingResult {
   recommendation: ExactPickingResult;
   score: ClusterScore;
   alternatives: Array<{
