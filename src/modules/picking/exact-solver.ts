@@ -284,6 +284,7 @@ export interface ExactPickingSearchProgress {
 function findMinimumCoveringLocations(
   locations: LocationCandidate[],
   demand: DemandItem[],
+  profile: ExactPickingTierProfile,
   onProgress?: (progress: ExactPickingSearchProgress) => void,
 ): LocationCandidate[] {
   if (locations.length === 0 || demand.length === 0) return [];
@@ -295,6 +296,7 @@ function findMinimumCoveringLocations(
   const selectedStock = new Map<string, number>();
 
   // Build a feasible greedy upper bound before starting exhaustive search.
+  const greedyStartedAt = performance.now();
   const greedySelected = new Uint8Array(locations.length);
   const greedyStock = new Map<string, number>();
   const greedyLocations: LocationCandidate[] = [];
@@ -358,10 +360,14 @@ function findMinimumCoveringLocations(
     bestEvaluation = evaluateLocations(locations, demand);
   }
 
+  profile.greedySeedMs = performance.now() - greedyStartedAt;
   let visitedNodes = 0;
+  const searchStartedAt = performance.now();
 
-  const search = (): void => {
+  const search = (depth: number): void => {
     visitedNodes += 1;
+    profile.visitedNodes = visitedNodes;
+    profile.maxDepth = Math.max(profile.maxDepth, depth);
     if (visitedNodes % 5000 === 0) {
       onProgress?.({
         visitedNodes,
@@ -407,7 +413,10 @@ function findMinimumCoveringLocations(
         );
       }
 
-      if (availableQty < remainingQty || maximumFromOneLocation <= 0) return;
+      if (availableQty < remainingQty || maximumFromOneLocation <= 0) {
+        profile.availabilityPruned += 1;
+        return;
+      }
 
       maximumPossibleQty += Math.min(
         item.totalQty,
@@ -425,6 +434,7 @@ function findMinimumCoveringLocations(
     }
 
     if (currentAllocatedQty === totalDemandQty) {
+      profile.feasibleSolutions += 1;
       const current = evaluateLocations([...selected], demand);
       if (compareEvaluations(current, bestEvaluation, totalDemandQty) < 0) {
         bestEvaluation = current;
@@ -432,9 +442,16 @@ function findMinimumCoveringLocations(
       return;
     }
 
-    if (selected.length >= bestEvaluation.locationCount) return;
-    if (maximumPossibleQty < totalDemandQty) return;
+    if (selected.length >= bestEvaluation.locationCount) {
+      profile.locationBoundPruned += 1;
+      return;
+    }
+    if (maximumPossibleQty < totalDemandQty) {
+      profile.availabilityPruned += 1;
+      return;
+    }
     if (selected.length + minimumAdditionalLocations > bestEvaluation.locationCount) {
+      profile.locationBoundPruned += 1;
       return;
     }
 
@@ -461,7 +478,10 @@ function findMinimumCoveringLocations(
         if (
           bestPossibleLowestRackingPosition >=
           bestEvaluation.lowestRackingPosition
-        ) return;
+        ) {
+          profile.tieBreakPruned += 1;
+          return;
+        }
       }
     }
 
@@ -491,7 +511,7 @@ function findMinimumCoveringLocations(
         selectedStock.set(productNo, (selectedStock.get(productNo) ?? 0) + qty);
       }
 
-      search();
+      search(depth + 1);
 
       selected.pop();
       selectedFlags[index] = 0;
@@ -510,7 +530,8 @@ function findMinimumCoveringLocations(
     }
   };
 
-  search();
+  search(0);
+  profile.searchMs = performance.now() - searchStartedAt;
   onProgress?.({
     visitedNodes,
     candidateLocations: locations.length,
@@ -526,7 +547,9 @@ function findMinimumCoveringLocations(
 export function solveExactPicking(
   input: ExactPickingInput,
   onProgress?: (progress: ExactPickingSearchProgress) => void,
+  onProfile?: (profile: ExactPickingPairProfile) => void,
 ): ExactPickingResult {
+  const pairStartedAt = performance.now();
   const demand: DemandItem[] = input.demand
     .map((item) => ({
       productNo: item.productNo.trim(),
@@ -562,7 +585,9 @@ export function solveExactPicking(
     input.mainPairIndex,
     requiredProducts,
   ).filter((location) => shouldExpand || location.tier === 0);
+  const preprocessingMs = performance.now() - pairStartedAt;
   const selectedLocations: LocationCandidate[] = [];
+  const tierProfiles: ExactPickingTierProfile[] = [];
   const remainingByProduct = new Map(
     demand.map((item) => [item.productNo, item.totalQty]),
   );
@@ -595,8 +620,24 @@ export function solveExactPicking(
 
     if (tierTargets.length === 0) continue;
 
+    const tierProfile: ExactPickingTierProfile = {
+      tier,
+      candidateLocations: tierLocations.length,
+      candidateLocationsPerSku: remainingDemand.map((item) =>
+        tierLocations.reduce((count, location) => count + (location.stocks.has(item.productNo) ? 1 : 0), 0),
+      ),
+      visitedNodes: 0,
+      maxDepth: 0,
+      feasibleSolutions: 0,
+      availabilityPruned: 0,
+      locationBoundPruned: 0,
+      tieBreakPruned: 0,
+      greedySeedMs: 0,
+      searchMs: 0,
+    };
+    tierProfiles.push(tierProfile);
     selectedLocations.push(
-      ...findMinimumCoveringLocations(tierLocations, tierTargets, onProgress),
+      ...findMinimumCoveringLocations(tierLocations, tierTargets, tierProfile, onProgress),
     );
 
     for (const item of tierTargets) {
@@ -609,8 +650,17 @@ export function solveExactPicking(
     if ([...remainingByProduct.values()].every((qty) => qty === 0)) break;
   }
 
+  const resultBuildStartedAt = performance.now();
   const evaluation = evaluateLocations(selectedLocations, demand);
   const result = buildResult(input.mainPairIndex, demand, evaluation);
+  const resultBuildMs = performance.now() - resultBuildStartedAt;
+  onProfile?.({
+    mainPairIndex: input.mainPairIndex,
+    preprocessingMs,
+    tiers: tierProfiles,
+    resultBuildMs,
+    totalMs: performance.now() - pairStartedAt,
+  });
   return {
     ...result,
     totalDemandQty,
@@ -622,7 +672,36 @@ export interface GlobalExactPickingInput {
   demand: AggregatedSkuDemand[];
 }
 
+export interface ExactPickingTierProfile {
+  tier: number;
+  candidateLocations: number;
+  candidateLocationsPerSku: number[];
+  visitedNodes: number;
+  maxDepth: number;
+  feasibleSolutions: number;
+  availabilityPruned: number;
+  locationBoundPruned: number;
+  tieBreakPruned: number;
+  greedySeedMs: number;
+  searchMs: number;
+}
+
+export interface ExactPickingPairProfile {
+  mainPairIndex: number;
+  preprocessingMs: number;
+  tiers: ExactPickingTierProfile[];
+  resultBuildMs: number;
+  totalMs: number;
+}
+
+export interface GlobalExactPickingProfile {
+  totalMs: number;
+  pairProfiles: ExactPickingPairProfile[];
+  scoringMs: number;
+}
+
 export interface GlobalExactPickingResult {
+  profiling: GlobalExactPickingProfile;
   recommendation: ExactPickingResult;
   score: ClusterScore;
   alternatives: Array<{
@@ -700,7 +779,9 @@ export function solveGlobalExactPicking(
       item.totalQty > 0,
     );
 
+  const globalStartedAt = performance.now();
   const plans: ExactPickingResult[] = [];
+  const pairProfiles: ExactPickingPairProfile[] = [];
   for (let index = 0; index < 9; index += 1) {
     const mainPairIndex = index + 1;
     onProgress?.({
@@ -722,6 +803,7 @@ export function solveGlobalExactPicking(
         visitedNodes: progress.visitedNodes,
         candidateLocations: progress.candidateLocations,
       }),
+      (profile) => pairProfiles.push(profile),
     );
     plans.push(plan);
 
@@ -734,6 +816,7 @@ export function solveGlobalExactPicking(
       candidateLocations: 0,
     });
   }
+  const scoringStartedAt = performance.now();
   const minimumLocations = Math.min(...plans.map((plan) => plan.locationCount));
   const scored = plans.map((plan) => ({
     plan,
@@ -775,7 +858,13 @@ export function solveGlobalExactPicking(
   });
 
   const best = scored[0];
+  const scoringMs = performance.now() - scoringStartedAt;
   return {
+    profiling: {
+      totalMs: performance.now() - globalStartedAt,
+      pairProfiles,
+      scoringMs,
+    },
     recommendation: best.plan,
     score: best.score,
     alternatives: scored.map(({ plan, score }) => ({
