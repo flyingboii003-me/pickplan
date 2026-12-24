@@ -320,7 +320,7 @@ function findMinimumCoveringLocations(
 
   let bestEvaluation: CandidateEvaluation | null =
     demand.every((item) => (selectedStock.get(item.productNo) ?? 0) >= item.totalQty)
-      ? evaluateLocations(selected, demand)
+      ? evaluateLocations([...selected], demand)
       : null;
 
   // Every tier target is capped by the tier's total stock, so all tier locations
@@ -342,7 +342,7 @@ function findMinimumCoveringLocations(
     }
 
     if (currentAllocatedQty === totalDemandQty) {
-      const current = evaluateLocations(selected, demand);
+      const current = evaluateLocations([...selected], demand);
       if (compareEvaluations(current, bestEvaluation, totalDemandQty) < 0) {
         bestEvaluation = current;
       }
