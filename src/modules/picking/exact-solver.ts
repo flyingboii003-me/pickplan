@@ -535,16 +535,16 @@ function findMinimumCoveringLocations(
       }
 
       let availableQty = 0;
-      let maximumFromOneLocation = 0;
       const candidates: number[] = [];
+      const candidateQuantities: number[] = [];
 
       for (let index = 0; index < locations.length; index += 1) {
         if (selectedFlags[index] || excludedFlags[index]) continue;
         const qty = locations[index].stocks.get(item.productNo) ?? 0;
         if (qty <= 0) continue;
         candidates.push(index);
+        candidateQuantities.push(qty);
         availableQty += qty;
-        maximumFromOneLocation = Math.max(maximumFromOneLocation, qty);
         minimumAvailableLevel = Math.min(
           minimumAvailableLevel,
           locations[index].level,
@@ -555,7 +555,7 @@ function findMinimumCoveringLocations(
         );
       }
 
-      if (availableQty < remainingQty || maximumFromOneLocation <= 0) {
+      if (availableQty < remainingQty || candidateQuantities.length === 0) {
         profile.availabilityPruned += 1;
         return;
       }
@@ -564,9 +564,22 @@ function findMinimumCoveringLocations(
         item.totalQty,
         selectedQty + availableQty,
       );
+
+      // A SKU needs at least as many locations as the shortest prefix of
+      // its largest remaining stock quantities that covers its remaining
+      // demand. This is a stronger admissible lower bound than using only
+      // the largest single location.
+      candidateQuantities.sort((left, right) => right - left);
+      let coveredQty = 0;
+      let skuMinimumLocations = 0;
+      for (const qty of candidateQuantities) {
+        coveredQty += qty;
+        skuMinimumLocations += 1;
+        if (coveredQty >= remainingQty) break;
+      }
       minimumAdditionalLocations = Math.max(
         minimumAdditionalLocations,
-        Math.ceil(remainingQty / maximumFromOneLocation),
+        skuMinimumLocations,
       );
 
       if (!pivotCandidates || candidates.length < pivotCandidates.length) {
