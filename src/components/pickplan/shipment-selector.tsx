@@ -38,8 +38,7 @@ export function ShipmentSelector() {
 
   const recommendationKey = [
     [...selectedOrderNos].sort().join(","),
-    stockResult?.eligibleGroups.length ?? 0,
-    stockResult?.totalEligibleQty ?? 0,
+    stockResult ? JSON.stringify(stockResult.eligibleGroups) : "",
   ].join("|");
 
   const recommendation =
@@ -344,7 +343,7 @@ export function ShipmentSelector() {
                         <tr>
                           <th className="px-2 py-2">Product No</th>
                           <th className="px-2 py-2 text-right">Kebutuhan</th>
-                          <th className="px-2 py-2 text-right">Ter alokasi</th>
+                          <th className="px-2 py-2 text-right">Teralokasi</th>
                           <th className="px-2 py-2 text-right">Kekurangan</th>
                         </tr>
                       </thead>
