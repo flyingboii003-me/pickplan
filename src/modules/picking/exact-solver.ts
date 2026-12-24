@@ -5,6 +5,7 @@ import {
   compareAllocationTieBreak,
   getPairIndex,
   getZoneCluster,
+  shouldExpandZoneSearch,
 } from "./optimization-rules";
 
 export interface ExactPickingInput {
@@ -314,7 +315,24 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
     );
 
   const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
-  const locations = buildLocationCandidates(input.stockGroups, input.mainPairIndex);
+  const clusterZones = new Set(getZoneCluster(input.mainPairIndex));
+  if (input.mainPairIndex >= 8) clusterZones.add("DN");
+
+  const requiredProducts = new Set(demand.map((item) => item.productNo));
+  const distinctRequiredSkusWithStock = new Set(
+    input.stockGroups
+      .filter((group) =>
+        clusterZones.has(group.location.zone) &&
+        requiredProducts.has(group.productNo) &&
+        Number.isFinite(group.availableQty) &&
+        group.availableQty > 0
+      )
+      .map((group) => group.productNo),
+  ).size;
+  const shouldExpand = shouldExpandZoneSearch(distinctRequiredSkusWithStock);
+
+  const locations = buildLocationCandidates(input.stockGroups, input.mainPairIndex)
+    .filter((location) => shouldExpand || location.tier === 0);
   const selectedLocations: LocationCandidate[] = [];
   const remainingByProduct = new Map(
     demand.map((item) => [item.productNo, item.totalQty]),
