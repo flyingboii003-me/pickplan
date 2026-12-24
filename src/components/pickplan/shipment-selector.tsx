@@ -13,7 +13,7 @@ import {
   CardTitle,
   Input,
 } from "@/components/ui";
-import { solveGlobalExactPicking, type GlobalExactPickingResult } from "@/modules/picking";
+import type { GlobalExactPickingResult } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
 export function ShipmentSelector() {
