@@ -62,8 +62,8 @@ test("main cluster stock is used before both equally-near outside clusters", () 
     mainPairIndex: 5,
     stockGroups: [
       stock("SKU-A", "NS-01-01", "NS", 4),
-      stock("SKU-A", "NO-02-01", "NO", 3),
-      stock("SKU-A", "JN-03-01", "JN", 3),
+      stock("SKU-A", "NO-02-01", "NO", 3, 1, 2),
+      stock("SKU-A", "JN-03-01", "JN", 3, 1, 3),
     ],
     demand: [demand("SKU-A", 10)],
   });
