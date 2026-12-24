@@ -73,7 +73,7 @@ export function validateWmsImport(
         code: "INVALID_LOCATION_FORMAT",
         field: "Location No",
         rowNumber,
-        message: `Baris ${rowNumber}: Format Location No "${data.locationNo}" tidak sesuai pola lokasi gudang atau suffix D digunakan di luar rack double-deep yang diizinkan.`,
+        message: `Baris ${rowNumber}: Format Location No "${data.locationNo}" tidak sesuai pola lokasi rak, lokasi staging STG A/B/C, atau suffix D digunakan di luar rack double-deep yang diizinkan.`,
       });
     }
 
