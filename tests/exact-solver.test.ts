@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { EligibleStockGroup } from "../src/types";
+import { solveExactPicking } from "../src/modules/picking/exact-solver";
+import type { AggregatedSkuDemand } from "../src/modules/shipment/shipment-planner";
+
+function stock(
+  productNo: string,
+  locationNo: string,
+  zone: string,
+  qty: number,
+  level = 1,
+  rackingPosition = 1,
+): EligibleStockGroup {
+  return {
+    productNo,
+    productName: productNo,
+    locationNo,
+    location: {
+      raw: locationNo,
+      locationType: "rack",
+      zone,
+      rackingPosition,
+      level,
+      stagingPosition: null,
+      isDoubleDeep: false,
+      isDeep: false,
+    },
+    availableQty: qty,
+    sources: [{ invenNo: "INV-1", availableQty: qty }],
+  };
+}
+
+function demand(productNo: string, qty: number): AggregatedSkuDemand {
+  return {
+    productNo,
+    totalQty: qty,
+    byShipment: [{ contactOrderNo: "CO-1", productNo, qty }],
+  };
+}
+
+test("exact solver chooses the minimum locations for full demand", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups: [
+      stock("SKU-A", "NM-01-01", "NM", 4),
+      stock("SKU-A", "NO-02-01", "NO", 6),
+      stock("SKU-B", "NN-03-01", "NN", 5),
+      stock("SKU-B", "NQ-04-01", "NQ", 5),
+    ],
+    demand: [demand("SKU-A", 10), demand("SKU-B", 5)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 2);
+  assert.equal(result.allocatedQty, 15);
+  assert.equal(result.demandGaps.every((gap) => gap.shortageQty === 0), true);
+});
+
+test("main cluster stock is used before both equally-near outside clusters", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups: [
+      stock("SKU-A", "NM-01-01", "NM", 4),
+      stock("SKU-A", "NK-02-01", "NK", 3),
+      stock("SKU-A", "NQ-03-01", "NQ", 3),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 3);
+  assert.deepEqual(
+    result.allocations.map((item) => item.location.zone),
+    ["NM", "NK", "NQ"],
+  );
+});
+
+test("partial plan reports shortage and keeps shipment traceability", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stock("SKU-A", "NK-01-01", "NK", 6)],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.isComplete, false);
+  assert.equal(result.allocatedQty, 6);
+  assert.deepEqual(result.demandGaps, [{
+    productNo: "SKU-A",
+    requiredQty: 10,
+    allocatedQty: 6,
+    shortageQty: 4,
+  }]);
+  assert.equal(result.allocations[0].contactOrderNo, "CO-1");
+  assert.equal(result.allocations[0].sources[0].availableQty, 6);
+});
+
+test("DN is included in the ninth main cluster", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 9,
+    stockGroups: [stock("SKU-A", "DN-01-01", "DN", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.ok(result.clusterZones.includes("DN"));
+});
