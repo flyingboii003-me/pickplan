@@ -414,21 +414,6 @@ function findMinimumCoveringLocationsSingleSku(
     return candidates.slice(0, minimumLocationCount);
   }
 
-  const finalEligible = candidates.filter(
-    (item) =>
-      item.level >= selectedLevel! &&
-      item.rackingPosition >= selectedPosition!,
-  );
-  const bestOthers = finalEligible
-    .filter((item) => item !== bestForcedLocation)
-    .sort((a, b) =>
-      (b.stocks.get(demand.productNo) ?? 0) -
-        (a.stocks.get(demand.productNo) ?? 0) ||
-      a.level - b.level ||
-      a.rackingPosition - b.rackingPosition ||
-      a.locationNo.localeCompare(b.locationNo),
-    )
-    .slice(0, minimumLocationCount - 1);
   const selectedSet = new Set(bestForcedLocations);
   profile.feasibleSolutions += 1;
   profile.searchMs = performance.now() - startedAt;
