@@ -373,6 +373,9 @@ function findMinimumCoveringLocations(
     let maximumPossibleQty = 0;
     let minimumAdditionalLocations = 0;
     let pivotCandidates: number[] | null = null;
+    let pivotProductNo: string | null = null;
+    let minimumAvailableLevel = Number.MAX_SAFE_INTEGER;
+    let minimumAvailableRackingPosition = Number.MAX_SAFE_INTEGER;
 
     for (const item of demand) {
       const selectedQty = selectedStock.get(item.productNo) ?? 0;
@@ -417,6 +420,7 @@ function findMinimumCoveringLocations(
 
       if (!pivotCandidates || candidates.length < pivotCandidates.length) {
         pivotCandidates = candidates;
+        pivotProductNo = item.productNo;
       }
     }
 
