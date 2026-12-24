@@ -22,6 +22,8 @@ export interface ParsedLocation {
   zone: string;
   rackingPosition: number;
   level: number;
+  isDoubleDeep: boolean;
+  isDeep: boolean;
 }
 
 export interface StockSourceDetail {
