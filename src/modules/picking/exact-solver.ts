@@ -1,6 +1,6 @@
-import type { EligibleStockGroup, PickingAllocation, SkuDemandGap } from "@/types";
+import type { ClusterScore, EligibleStockGroup, PickingAllocation, SkuDemandGap } from "@/types";
 import type { AggregatedSkuDemand } from "@/modules/shipment/shipment-planner";
-import { compareAllocationTieBreak, getPairIndex, getZoneCluster } from "./optimization-rules";
+import {\n  calculateClusterScore,\n  compareAllocationTieBreak,\n  getPairIndex,\n  getZoneCluster,\n} from "./optimization-rules";
 
 export interface ExactPickingInput {
   mainPairIndex: number;
@@ -321,4 +321,126 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   search(0);
   const evaluation = best ?? evaluateLocations([], demand);
   return buildResult(input.mainPairIndex, demand, evaluation);
+}
+
+export interface GlobalExactPickingResult {
+  recommendation: ExactPickingResult;
+  score: ClusterScore;
+  alternatives: Array<{
+    mainPairIndex: number;
+    locationCount: number;
+    finalScore: number;
+    isComplete: boolean;
+  }>;
+}
+
+function getClusterCoverage(
+  mainPairIndex: number,
+  stockGroups: EligibleStockGroup[],
+  demand: DemandItem[],
+): {
+  requiredSkuCount: number;
+  skuWithEligibleStockInCluster: number;
+  totalDemandQty: number;
+  demandCoveredByClusterQty: number;
+} {
+  const clusterZones = new Set(getZoneCluster(mainPairIndex));
+  if (mainPairIndex === 9) clusterZones.add("DN");
+
+  const stockByProduct = new Map<string, number>();
+  for (const group of stockGroups) {
+    if (clusterZones.has(group.location.zone)) {
+      stockByProduct.set(
+        group.productNo,
+        (stockByProduct.get(group.productNo) ?? 0) + group.availableQty,
+      );
+    }
+  }
+
+  let skuWithEligibleStockInCluster = 0;
+  let demandCoveredByClusterQty = 0;
+  let totalDemandQty = 0;
+  for (const item of demand) {
+    const available = stockByProduct.get(item.productNo) ?? 0;
+    if (available > 0) skuWithEligibleStockInCluster += 1;
+    demandCoveredByClusterQty += Math.min(item.totalQty, available);
+    totalDemandQty += item.totalQty;
+  }
+
+  return {
+    requiredSkuCount: demand.length,
+    skuWithEligibleStockInCluster,
+    totalDemandQty,
+    demandCoveredByClusterQty,
+  };
+}
+
+/** Evaluates every configured main pair using exact allocation for each alternative. */
+export function solveGlobalExactPicking(input: ExactPickingInput): GlobalExactPickingResult {
+  const demand: DemandItem[] = input.demand
+    .map((item) => ({
+      productNo: item.productNo.trim(),
+      totalQty: item.totalQty,
+      byShipment: item.byShipment,
+    }))
+    .filter((item) =>
+      item.productNo.length > 0 &&
+      Number.isFinite(item.totalQty) &&
+      item.totalQty > 0,
+    );
+
+  const plans = Array.from({ length: 9 }, (_, index) =>
+    solveExactPicking({ ...input, mainPairIndex: index + 1 }),
+  );
+  const minimumLocations = Math.min(...plans.map((plan) => plan.locationCount));
+  const scored = plans.map((plan) => ({
+    plan,
+    score: calculateClusterScore({
+      pairIndex: plan.mainPairIndex,
+      coverage: getClusterCoverage(plan.mainPairIndex, input.stockGroups, demand),
+      minimumLocations,
+      alternativeLocations: plan.locationCount,
+    }),
+  }));
+
+  scored.sort((left, right) => {
+    const scoreDifference = right.score.finalScore - left.score.finalScore;
+    if (Math.abs(scoreDifference) > Number.EPSILON) return scoreDifference;
+
+    const leftTieBreak = {
+      locationCount: left.plan.locationCount,
+      lowestLevel: left.plan.allocations.reduce(
+        (min, item) => Math.min(min, item.location.level ?? Number.MAX_SAFE_INTEGER),
+        Number.MAX_SAFE_INTEGER,
+      ),
+      lowestRackingPosition: left.plan.allocations.reduce(
+        (min, item) => Math.min(min, item.location.rackingPosition ?? Number.MAX_SAFE_INTEGER),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    };
+    const rightTieBreak = {
+      locationCount: right.plan.locationCount,
+      lowestLevel: right.plan.allocations.reduce(
+        (min, item) => Math.min(min, item.location.level ?? Number.MAX_SAFE_INTEGER),
+        Number.MAX_SAFE_INTEGER,
+      ),
+      lowestRackingPosition: right.plan.allocations.reduce(
+        (min, item) => Math.min(min, item.location.rackingPosition ?? Number.MAX_SAFE_INTEGER),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    };
+    return compareAllocationTieBreak(leftTieBreak, rightTieBreak);
+  });
+
+  const best = scored[0];
+  return {
+    recommendation: best.plan,
+    score: best.score,
+    alternatives: scored.map(({ plan, score }) => ({
+      mainPairIndex: plan.mainPairIndex,
+      locationCount: plan.locationCount,
+      finalScore: score.finalScore,
+      isComplete: plan.isComplete,
+    })),
+  };
 }
