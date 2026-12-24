@@ -82,9 +82,22 @@ export function ShipmentSelector() {
       solverWorkerRef.current = worker;
 
       worker.onmessage = (event: MessageEvent<
+        | { progress: GlobalExactPickingProgress }
         | { result: GlobalExactPickingResult }
         | { error: string }
       >) => {
+        if ("progress" in event.data) {
+          const progress = event.data.progress;
+          const stageLabel =
+            progress.phase === "starting"
+              ? `Menyiapkan Pair ${progress.mainPairIndex}/${progress.totalMainPairs}...`
+              : progress.phase === "completed"
+                ? `Pair ${progress.mainPairIndex}/${progress.totalMainPairs} selesai.`
+                : `Pair ${progress.mainPairIndex}/${progress.totalMainPairs} · ${progress.candidateLocations.toLocaleString("id-ID")} kandidat lokasi · ${progress.visitedNodes.toLocaleString("id-ID")} node pencarian`;
+          setRecommendationProgress(stageLabel);
+          return;
+        }
+
         worker.terminate();
         if (solverWorkerRef.current === worker) {
           solverWorkerRef.current = null;
