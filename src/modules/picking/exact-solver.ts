@@ -156,7 +156,6 @@ function compareEvaluations(
     {
       locationCount: right.locationCount,
       lowestLevel: right.lowestLevel,
-      lowestRackingPosition: right.lowestLevel,
       lowestRackingPosition: right.lowestRackingPosition,
     },
   );
