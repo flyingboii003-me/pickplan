@@ -273,29 +273,133 @@ function findMinimumCoveringLocations(
   locations: LocationCandidate[],
   demand: DemandItem[],
 ): LocationCandidate[] {
-  const best: { evaluation: CandidateEvaluation | null } = { evaluation: null };
+  if (locations.length === 0 || demand.length === 0) return [];
+
+  const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
+  const suffixStock: Map<string, number>[] = Array.from(
+    { length: locations.length + 1 },
+    () => new Map<string, number>(),
+  );
+  const suffixMaximumStock: Map<string, number>[] = Array.from(
+    { length: locations.length + 1 },
+    () => new Map<string, number>(),
+  );
+
+  for (let index = locations.length - 1; index >= 0; index -= 1) {
+    const nextStock = suffixStock[index + 1];
+    const nextMaximum = suffixMaximumStock[index + 1];
+    const currentStock = new Map(nextStock);
+    const currentMaximum = new Map(nextMaximum);
+
+    for (const [productNo, qty] of locations[index].stocks) {
+      currentStock.set(productNo, (currentStock.get(productNo) ?? 0) + qty);
+      currentMaximum.set(
+        productNo,
+        Math.max(currentMaximum.get(productNo) ?? 0, qty),
+      );
+    }
+
+    suffixStock[index] = currentStock;
+    suffixMaximumStock[index] = currentMaximum;
+  }
+
   const selected: LocationCandidate[] = [];
+  const selectedStock = new Map<string, number>();
+
+  // Seed branch-and-bound with a feasible greedy solution to tighten the limit.
+  for (const location of locations) {
+    selected.push(location);
+    for (const [productNo, qty] of location.stocks) {
+      selectedStock.set(productNo, (selectedStock.get(productNo) ?? 0) + qty);
+    }
+
+    if (demand.every(
+      (item) => (selectedStock.get(item.productNo) ?? 0) >= item.totalQty,
+    )) break;
+  }
+
+  let bestEvaluation: CandidateEvaluation | null =
+    demand.every((item) => (selectedStock.get(item.productNo) ?? 0) >= item.totalQty)
+      ? evaluateLocations(selected, demand)
+      : null;
+
+  // Every tier target is capped by the tier's total stock, so all tier locations
+  // together always form a feasible upper-bound candidate.
+  if (!bestEvaluation) {
+    bestEvaluation = evaluateLocations(locations, demand);
+  }
+
+  selected.length = 0;
+  selectedStock.clear();
 
   const search = (index: number): void => {
-    const current = evaluateLocations(selected, demand);
-    const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
-    if (current.allocatedQty === totalDemandQty) {
-      if (compareEvaluations(current, best.evaluation, totalDemandQty) < 0) {
-        best.evaluation = current;
+    let currentAllocatedQty = 0;
+    for (const item of demand) {
+      currentAllocatedQty += Math.min(
+        item.totalQty,
+        selectedStock.get(item.productNo) ?? 0,
+      );
+    }
+
+    if (currentAllocatedQty === totalDemandQty) {
+      const current = evaluateLocations(selected, demand);
+      if (compareEvaluations(current, bestEvaluation, totalDemandQty) < 0) {
+        bestEvaluation = current;
       }
       return;
     }
-    if (index >= locations.length) return;
-    if (best.evaluation && selected.length >= best.evaluation.locationCount) return;
 
-    selected.push(locations[index]);
+    if (index >= locations.length) return;
+    if (selected.length >= (bestEvaluation?.locationCount ?? Number.MAX_SAFE_INTEGER)) {
+      return;
+    }
+
+    let maximumPossibleQty = 0;
+    let minimumAdditionalLocations = 0;
+
+    for (const item of demand) {
+      const selectedQty = selectedStock.get(item.productNo) ?? 0;
+      const remainingQty = Math.max(0, item.totalQty - selectedQty);
+      const maximumRemainingQty = suffixStock[index].get(item.productNo) ?? 0;
+      maximumPossibleQty += Math.min(item.totalQty, selectedQty + maximumRemainingQty);
+
+      if (remainingQty > 0) {
+        const maximumFromOneLocation =
+          suffixMaximumStock[index].get(item.productNo) ?? 0;
+        if (maximumFromOneLocation <= 0) return;
+        minimumAdditionalLocations = Math.max(
+          minimumAdditionalLocations,
+          Math.ceil(remainingQty / maximumFromOneLocation),
+        );
+      }
+    }
+
+    if (maximumPossibleQty < totalDemandQty) return;
+    if (
+      selected.length + minimumAdditionalLocations >
+      (bestEvaluation?.locationCount ?? Number.MAX_SAFE_INTEGER)
+    ) return;
+
+    const location = locations[index];
+    selected.push(location);
+    for (const [productNo, qty] of location.stocks) {
+      selectedStock.set(productNo, (selectedStock.get(productNo) ?? 0) + qty);
+    }
+
     search(index + 1);
+
     selected.pop();
+    for (const [productNo, qty] of location.stocks) {
+      const nextQty = (selectedStock.get(productNo) ?? 0) - qty;
+      if (nextQty > 0) selectedStock.set(productNo, nextQty);
+      else selectedStock.delete(productNo);
+    }
+
     search(index + 1);
   };
 
   search(0);
-  return best.evaluation?.locations ?? [];
+  return bestEvaluation?.locations ?? [];
 }
 
 /**
