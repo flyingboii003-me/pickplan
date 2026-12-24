@@ -21,7 +21,7 @@ Stok dapat dialokasikan hanya jika Product State = `Normal`, Product Grade = `(2
 DN adalah rak tunggal. DN ikut dalam evaluasi jarak dengan Pair Index 9 dan Zone Distance Score 0,20, setara FN–EN. DN tidak membentuk pasangan atau cluster baru.
 
 ## 3. Cluster pencarian
-Untuk pasangan utama, cluster berisi pasangan utama ditambah satu pasangan sebelum dan sesudahnya jika tersedia. Contoh pasangan utama NM–NN menghasilkan cluster NM, NN, NO, NP, NQ, NR. Di ujung urutan, gunakan pasangan yang tersedia. DN tidak menambah cluster.
+Untuk pasangan utama, cluster berisi pasangan utama ditambah satu pasangan sebelum dan sesudahnya jika tersedia. Contoh pasangan utama NM–NN menghasilkan cluster NM, NN, NO, NP, NQ, NR. Di ujung urutan, gunakan pasangan yang tersedia. DN tidak membentuk pasangan atau cluster tersendiri; DN ikut berada pada cluster yang mencakup Pair Index 9.
 
 Cluster adalah prioritas pencarian, bukan batas keras alokasi. Jika kebutuhan belum terpenuhi, stok eligible di luar cluster tetap dapat dipakai.
 
@@ -65,8 +65,8 @@ Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu memba
 - Lokasi di dalam cluster utama berada pada tier prioritas pertama.
 - Jika kebutuhan belum terpenuhi, solver memperluas pilihan ke tier cluster luar berdasarkan jarak dari rentang cluster utama.
 - Kedua sisi dengan jarak sama berada pada tier yang sama dan dapat digunakan bersamaan.
-- Alokasi dikonsumsi dari tier terdekat terlebih dahulu.
-- Untuk setiap main cluster, solver mengevaluasi subset lokasi secara exhaustive; rencana lengkap dengan jumlah lokasi minimum dipilih. Jika stok total tidak cukup, solver memilih cakupan kuantitas terbesar, lalu menerapkan tie-break jumlah lokasi, level, dan posisi racking.
+- Alokasi dikonsumsi dari tier terdekat terlebih dahulu. Jika stok tier cluster utama secara agregat cukup, lokasi luar cluster tidak digunakan.
+- Untuk setiap tier, solver mengevaluasi subset lokasi secara exhaustive dan memilih jumlah lokasi minimum yang dapat mengambil seluruh stok tier yang masih dibutuhkan (dibatasi oleh sisa demand). Tier berikutnya hanya diperiksa jika sisa demand belum terpenuhi. Jika stok seluruh tier tidak cukup, hasil berupa alokasi parsial.
 - Zone Distance Score tetap menggunakan Pair Index main cluster, bukan zona lokasi yang akhirnya terpakai.
 - Alokasi tetap dipecah kembali berdasarkan Contact Order No dan menyertakan rincian sumber stok.
 
