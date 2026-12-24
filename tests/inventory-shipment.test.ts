@@ -211,26 +211,31 @@ test("pengelompokan shipment, validasi multi-shipment Customer No, dan agregasi 
 });
 
 
-test("parser mengenali tiga lokasi staging dan tetap membedakannya dari lokasi rak", () => {
-  const stagingA = parseLocationNo("STG A");
-  const stagingB = parseLocationNo("STG B");
-  const stagingC = parseLocationNo("STG C");
+test("parser mengenali lokasi staging berdasarkan area dan nomor urut", () => {
+  const stagingA = parseLocationNo("STG-A-001");
+  const stagingB = parseLocationNo("STG-B-001");
+  const stagingC = parseLocationNo("STG-C-001");
 
   assert.equal(stagingA?.locationType, "staging");
   assert.equal(stagingA?.stagingArea, "A");
+  assert.equal(stagingA?.stagingPosition, "001");
   assert.equal(stagingB?.stagingArea, "B");
+  assert.equal(stagingB?.stagingPosition, "001");
   assert.equal(stagingC?.stagingArea, "C");
+  assert.equal(stagingC?.stagingPosition, "001");
   assert.equal(stagingA?.rackingPosition, null);
   assert.equal(stagingA?.level, null);
-  assert.equal(parseLocationNo("STG D"), null);
-  assert.equal(parseLocationNo("STGA"), null);
+  assert.equal(parseLocationNo("STG-D-001"), null);
+  assert.equal(parseLocationNo("STG-A"), null);
+  assert.equal(parseLocationNo("STG-A-"), null);
+  assert.equal(parseLocationNo("STG A"), null);
   assert.equal(parseLocationNo("NK-01-1")?.locationType, "rack");
 });
 
-test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", () => {
+test("stok pada setiap nomor lokasi staging dikelompokkan terpisah", () => {
   const rows: WmsInventoryRow[] = [
     {
-      locationNo: "STG A",
+      locationNo: "STG-A-001",
       productNo: "SKU-001",
       productName: "Produk A",
       availableQty: 5,
@@ -238,7 +243,7 @@ test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", 
       productState: "Normal",
     },
     {
-      locationNo: "STG B",
+      locationNo: "STG-A-002",
       productNo: "SKU-001",
       productName: "Produk A",
       availableQty: 7,
@@ -246,7 +251,7 @@ test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", 
       productState: "Normal",
     },
     {
-      locationNo: "STG C",
+      locationNo: "STG-B-001",
       productNo: "SKU-001",
       productName: "Produk A",
       availableQty: 9,
@@ -254,7 +259,7 @@ test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", 
       productState: "Normal",
     },
     {
-      locationNo: "stg a",
+      locationNo: "stg-a-001",
       productNo: "SKU-001",
       productName: "Produk A",
       availableQty: 3,
@@ -266,11 +271,11 @@ test("stok pada STG A, STG B, dan STG C diproses sebagai grup lokasi terpisah", 
   const result = buildEligibleStockGroups(rows);
   assert.equal(result.eligibleGroups.length, 3);
   assert.deepEqual(
-    result.eligibleGroups.map((group) => [group.location.stagingArea, group.availableQty]),
+    result.eligibleGroups.map((group) => [group.locationNo.toUpperCase(), group.availableQty]),
     [
-      ["A", 8],
-      ["B", 7],
-      ["C", 9],
+      ["STG-A-001", 8],
+      ["STG-A-002", 7],
+      ["STG-B-001", 9],
     ],
   );
   assert.equal(result.invalidLocationRowCount, 0);
