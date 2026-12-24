@@ -159,3 +159,14 @@ test("global solver evaluates all nine main clusters", () => {
   assert.equal(result.recommendation.mainPairIndex, 1);
   assert.equal(result.recommendation.isComplete, true);
 });
+
+test("DN is available in the cluster centered at pair eight", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 8,
+    stockGroups: [stock("SKU-A", "DN-01-01", "DN", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.ok(result.clusterZones.includes("DN"));
+  assert.equal(result.isComplete, true);
+});
