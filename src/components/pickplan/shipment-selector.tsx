@@ -548,6 +548,77 @@ export function ShipmentSelector() {
           </Card>
         </div>
       )}
+
+      {recommendation && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Profiling Solver</CardTitle>
+            <CardDescription>Baseline waktu dan kompleksitas pencarian untuk sembilan Pair.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg border border-border px-3 py-2">
+                <p className="text-xs text-muted-foreground">Total Solver</p>
+                <p className="text-lg font-semibold tabular-nums">{recommendation.profiling.totalMs.toFixed(1)} ms</p>
+              </div>
+              <div className="rounded-lg border border-border px-3 py-2">
+                <p className="text-xs text-muted-foreground">Scoring</p>
+                <p className="text-lg font-semibold tabular-nums">{recommendation.profiling.scoringMs.toFixed(1)} ms</p>
+              </div>
+              <div className="rounded-lg border border-border px-3 py-2">
+                <p className="text-xs text-muted-foreground">Total Node</p>
+                <p className="text-lg font-semibold tabular-nums">{recommendation.profiling.pairProfiles.reduce((sum, pair) => sum + pair.tiers.reduce((tierSum, tier) => tierSum + tier.visitedNodes, 0), 0).toLocaleString("id-ID")}</p>
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="data-table w-full border-collapse text-left text-xs">
+                <thead className="border-b border-border bg-muted/60 text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2">Pair</th>
+                    <th className="px-3 py-2 text-right">Total (ms)</th>
+                    <th className="px-3 py-2 text-right">Preprocess (ms)</th>
+                    <th className="px-3 py-2 text-right">Kandidat</th>
+                    <th className="px-3 py-2 text-right">Node</th>
+                    <th className="px-3 py-2 text-right">Max Depth</th>
+                    <th className="px-3 py-2 text-right">Feasible</th>
+                    <th className="px-3 py-2 text-right">Prune Availability</th>
+                    <th className="px-3 py-2 text-right">Prune Lokasi</th>
+                    <th className="px-3 py-2 text-right">Prune Tie-break</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border bg-card">
+                  {recommendation.profiling.pairProfiles.map((pair) => {
+                    const totals = pair.tiers.reduce((acc, tier) => ({
+                      candidates: acc.candidates + tier.candidateLocations,
+                      nodes: acc.nodes + tier.visitedNodes,
+                      depth: Math.max(acc.depth, tier.maxDepth),
+                      feasible: acc.feasible + tier.feasibleSolutions,
+                      availability: acc.availability + tier.availabilityPruned,
+                      location: acc.location + tier.locationBoundPruned,
+                      tieBreak: acc.tieBreak + tier.tieBreakPruned,
+                    }), { candidates: 0, nodes: 0, depth: 0, feasible: 0, availability: 0, location: 0, tieBreak: 0 });
+                    return (
+                      <tr key={pair.mainPairIndex}>
+                        <td className="px-3 py-2 font-mono">{pair.mainPairIndex}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{pair.totalMs.toFixed(1)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{pair.preprocessingMs.toFixed(1)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.candidates.toLocaleString("id-ID")}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.nodes.toLocaleString("id-ID")}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.depth}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.feasible.toLocaleString("id-ID")}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.availability.toLocaleString("id-ID")}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.location.toLocaleString("id-ID")}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{totals.tieBreak.toLocaleString("id-ID")}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-muted-foreground">Candidate Locations per SKU dicatat sebagai jumlah agregat per tier; identitas SKU dan lokasi tidak disimpan dalam laporan profiling.</p>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
