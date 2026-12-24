@@ -1,7 +1,7 @@
 import type { ParsedLocation } from "@/types";
 
 const LOCATION_PATTERN = /^([A-Za-z]+)-(\d+)-(\d+)(D?)$/i;
-const STAGING_PATTERN = /^STG\s+([ABC])$/i;
+const STAGING_PATTERN = /^STG-([ABC])-(\d+)$/i;
 
 const DOUBLE_DEEP_ZONES = new Set([
   "NL",
@@ -31,6 +31,7 @@ export function parseLocationNo(locationNo: string): ParsedLocation | null {
       rackingPosition: null,
       level: null,
       stagingArea,
+      stagingPosition: stagingMatch[2],
       isDoubleDeep: false,
       isDeep: false,
     };
@@ -59,9 +60,10 @@ export function parseLocationNo(locationNo: string): ParsedLocation | null {
   return {
     raw: trimmed,
     locationType: "rack",
-    zone,
     rackingPosition,
     level,
+    zone,
+    stagingPosition: null,
     isDoubleDeep,
     isDeep,
   };
