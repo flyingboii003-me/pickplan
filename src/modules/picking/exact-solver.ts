@@ -243,7 +243,7 @@ function buildResult(
 
   const selectedLocations = [...new Set(allocations.map((item) => item.locationNo))];
   const clusterZones = getZoneCluster(mainPairIndex);
-  if (mainPairIndex === 9) clusterZones.push("DN");
+  if (mainPairIndex >= 8) clusterZones.push("DN");
 
   return {
     mainPairIndex,
@@ -345,7 +345,7 @@ function getClusterCoverage(
   demandCoveredByClusterQty: number;
 } {
   const clusterZones = new Set(getZoneCluster(mainPairIndex));
-  if (mainPairIndex === 9) clusterZones.add("DN");
+  if (mainPairIndex >= 8) clusterZones.add("DN");
 
   const stockByProduct = new Map<string, number>();
   for (const group of stockGroups) {
