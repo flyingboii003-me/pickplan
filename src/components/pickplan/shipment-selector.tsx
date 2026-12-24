@@ -13,6 +13,7 @@ import {
   CardTitle,
   Input,
 } from "@/components/ui";
+import { solveGlobalExactPicking, type GlobalExactPickingResult } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
 export function ShipmentSelector() {
@@ -30,6 +31,33 @@ export function ShipmentSelector() {
   } = usePickplan();
 
   const [query, setQuery] = useState("");
+  const [generatedRecommendation, setGeneratedRecommendation] = useState<{
+    key: string;
+    result: GlobalExactPickingResult;
+  } | null>(null);
+
+  const recommendationKey = [
+    [...selectedOrderNos].sort().join(","),
+    stockResult?.eligibleGroups.length ?? 0,
+    stockResult?.totalEligibleQty ?? 0,
+  ].join("|");
+
+  const recommendation =
+    generatedRecommendation?.key === recommendationKey
+      ? generatedRecommendation.result
+      : null;
+
+  function generateRecommendation() {
+    if (!stockResult || !selectionValidation.isValid || aggregatedDemand.length === 0) return;
+
+    setGeneratedRecommendation({
+      key: recommendationKey,
+      result: solveGlobalExactPicking({
+        stockGroups: stockResult.eligibleGroups,
+        demand: aggregatedDemand,
+      }),
+    });
+  }
 
   const filteredShipments = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -222,7 +250,17 @@ export function ShipmentSelector() {
                 Customer: {selectionValidation.customerName} ({selectionValidation.customerNo})
               </CardDescription>
             </div>
-            <Badge variant="success">Siap untuk Fase 3 (Optimasi)</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="success">Siap untuk Optimasi</Badge>
+              <Button
+                type="button"
+                size="sm"
+                onClick={generateRecommendation}
+                disabled={!stockResult || stockResult.eligibleGroups.length === 0}
+              >
+                Buat Rekomendasi Picking
+              </Button>
+            </div>
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto rounded-lg border border-border">
@@ -251,6 +289,162 @@ export function ShipmentSelector() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {recommendation && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+              <div>
+                <CardTitle>Rekomendasi Picking</CardTitle>
+                <CardDescription>
+                  Main cluster {recommendation.recommendation.mainPairIndex} · Zona{" "}
+                  {recommendation.recommendation.clusterZones.join(", ")}
+                </CardDescription>
+              </div>
+              <Badge variant={recommendation.recommendation.isComplete ? "success" : "warning"}>
+                {recommendation.recommendation.isComplete ? "Kebutuhan terpenuhi" : "Stok kurang"}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs text-muted-foreground">Final Score</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {(recommendation.score.finalScore * 100).toFixed(2)}%
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs text-muted-foreground">Coverage</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {(recommendation.score.coverageScore * 100).toFixed(2)}%
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs text-muted-foreground">Lokasi Picking</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {recommendation.recommendation.locationCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs text-muted-foreground">Alokasi</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {recommendation.recommendation.allocatedQty.toLocaleString("id-ID")} /{" "}
+                    {recommendation.recommendation.totalDemandQty.toLocaleString("id-ID")} karton
+                  </p>
+                </div>
+              </div>
+
+              {recommendation.recommendation.demandGaps.some((gap) => gap.shortageQty > 0) && (
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
+                  <p className="text-sm font-semibold text-foreground">Kekurangan Stok</p>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="data-table w-full border-collapse text-left text-xs">
+                      <thead className="border-b border-border text-muted-foreground">
+                        <tr>
+                          <th className="px-2 py-2">Product No</th>
+                          <th className="px-2 py-2 text-right">Kebutuhan</th>
+                          <th className="px-2 py-2 text-right">Ter alokasi</th>
+                          <th className="px-2 py-2 text-right">Kekurangan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {recommendation.recommendation.demandGaps
+                          .filter((gap) => gap.shortageQty > 0)
+                          .map((gap) => (
+                            <tr key={gap.productNo}>
+                              <td className="px-2 py-2 font-mono">{gap.productNo}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{gap.requiredQty}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{gap.allocatedQty}</td>
+                              <td className="px-2 py-2 text-right font-semibold tabular-nums">{gap.shortageQty}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Rincian Alokasi</h3>
+                {recommendation.recommendation.allocations.length > 0 ? (
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="data-table w-full border-collapse text-left text-xs">
+                      <thead className="border-b border-border bg-muted/60 text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2">Contact Order No</th>
+                          <th className="px-3 py-2">Product No</th>
+                          <th className="px-3 py-2">Lokasi</th>
+                          <th className="px-3 py-2 text-right">Qty</th>
+                          <th className="px-3 py-2">Sumber Stok</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border bg-card">
+                        {recommendation.recommendation.allocations.map((allocation, index) => (
+                          <tr key={`${allocation.contactOrderNo}-${allocation.productNo}-${allocation.locationNo}-${index}`}>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.contactOrderNo}</td>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.productNo}</td>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.locationNo}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{allocation.qty}</td>
+                            <td className="px-3 py-2 text-muted-foreground">
+                              {allocation.sources.map((source, sourceIndex) => (
+                                <span key={sourceIndex}>
+                                  {sourceIndex > 0 ? " · " : ""}
+                                  {source.invenNo || source.lotNo || source.palletNo || "Sumber"} ({source.availableQty})
+                                </span>
+                              ))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
+                    Tidak ada stok eligible yang dapat dialokasikan.
+                  </p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Perbandingan Main Cluster</CardTitle>
+              <CardDescription>Seluruh sembilan alternatif dievaluasi berdasarkan aturan optimasi.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="data-table w-full border-collapse text-left text-xs">
+                  <thead className="border-b border-border bg-muted/60 text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2">Pair Index</th>
+                      <th className="px-3 py-2 text-right">Lokasi</th>
+                      <th className="px-3 py-2 text-right">Final Score</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border bg-card">
+                    {recommendation.alternatives.map((alternative) => (
+                      <tr
+                        key={alternative.mainPairIndex}
+                        className={alternative.mainPairIndex === recommendation.recommendation.mainPairIndex ? "bg-primary/5" : ""}
+                      >
+                        <td className="px-3 py-2 font-mono">{alternative.mainPairIndex}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{alternative.locationCount}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{(alternative.finalScore * 100).toFixed(2)}%</td>
+                        <td className="px-3 py-2">
+                          {alternative.isComplete ? "Terpenuhi" : "Stok kurang"}
+                          {alternative.mainPairIndex === recommendation.recommendation.mainPairIndex ? " · Direkomendasikan" : ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       )}
     </div>
   );
