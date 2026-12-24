@@ -57,5 +57,20 @@ Jika total stok eligible tidak mencukupi, tetap tampilkan rekomendasi parsial da
 ## 8. Unit test acuan
 Skenario S1–S6 pada dokumen optimasi menjadi acuan pengujian regresi. Implementasi harus mempertahankan kasus cakupan penuh, prioritas zona, efisiensi lokasi, stok parsial, dan penolakan stok tidak eligible.
 
-## 9. Batasan tahap
+
+## 10. Implementasi Exact Solver — Fase 3.2
+
+Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu membandingkan sembilan alternatif cluster menggunakan Final Score.
+
+- Lokasi di dalam cluster utama berada pada tier prioritas pertama.
+- Jika kebutuhan belum terpenuhi, solver memperluas pilihan ke tier cluster luar berdasarkan jarak dari rentang cluster utama.
+- Kedua sisi dengan jarak sama berada pada tier yang sama dan dapat digunakan bersamaan.
+- Alokasi dikonsumsi dari tier terdekat terlebih dahulu.
+- Untuk setiap main cluster, solver mengevaluasi subset lokasi secara exhaustive; rencana lengkap dengan jumlah lokasi minimum dipilih. Jika stok total tidak cukup, solver memilih cakupan kuantitas terbesar, lalu menerapkan tie-break jumlah lokasi, level, dan posisi racking.
+- Zone Distance Score tetap menggunakan Pair Index main cluster, bukan zona lokasi yang akhirnya terpakai.
+- Alokasi tetap dipecah kembali berdasarkan Contact Order No dan menyertakan rincian sumber stok.
+
+Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi. Ambang perluasan tiga SKU tetap tersedia pada aturan Fase 3.1; integrasi ambang tersebut ke alur pemilihan kandidat perlu diverifikasi bersama alur aplikasi sebelum dianggap selesai.
+
+## 11. Batasan tahap
 Dokumen ini memfinalisasi keputusan bisnis Fase 3.1. Implementasi solver global lengkap, antarmuka rekomendasi, PDF, penyimpanan riwayat, dan integrasi database merupakan pekerjaan lanjutan dan tidak boleh dianggap selesai hanya karena aturan ini telah dikodekan.
