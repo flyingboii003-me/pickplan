@@ -322,6 +322,7 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   const distinctRequiredSkusWithStock = new Set(
     input.stockGroups
       .filter((group) =>
+        group.location.locationType === "rack" &&
         clusterZones.has(group.location.zone) &&
         requiredProducts.has(group.productNo) &&
         Number.isFinite(group.availableQty) &&
