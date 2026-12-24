@@ -323,7 +323,7 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
   return buildResult(input.mainPairIndex, demand, evaluation);
 }
 
-export interface GlobalExactPickingResult {
+export interface GlobalExactPickingInput {\n  stockGroups: EligibleStockGroup[];\n  demand: AggregatedSkuDemand[];\n}\n\nexport interface GlobalExactPickingResult {
   recommendation: ExactPickingResult;
   score: ClusterScore;
   alternatives: Array<{
@@ -376,7 +376,7 @@ function getClusterCoverage(
 }
 
 /** Evaluates every configured main pair using exact allocation for each alternative. */
-export function solveGlobalExactPicking(input: ExactPickingInput): GlobalExactPickingResult {
+export function solveGlobalExactPicking(input: GlobalExactPickingInput): GlobalExactPickingResult {
   const demand: DemandItem[] = input.demand
     .map((item) => ({
       productNo: item.productNo.trim(),
