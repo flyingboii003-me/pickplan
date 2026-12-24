@@ -74,4 +74,4 @@ Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu memba
 Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi.
 
 ## 10. Batasan tahap
-Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi solver Fase 3.2. Solver exact dan ambang perluasan tiga SKU tersedia pada modul picking. Integrasi ke antarmuka rekomendasi, PDF, penyimpanan riwayat, dan database masih merupakan pekerjaan lanjutan.
+Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi Fase 3.2. Solver exact dan ambang perluasan tiga SKU tersedia pada modul picking serta telah dihubungkan ke halaman Pilih Shipment melalui aksi Buat Rekomendasi Picking. Hasil yang ditampilkan mencakup main cluster terpilih, skor, rincian alokasi per Contact Order No, sumber stok, kekurangan stok, dan perbandingan sembilan alternatif. Ekspor PDF, penyimpanan riwayat, dan integrasi database masih merupakan pekerjaan lanjutan.
