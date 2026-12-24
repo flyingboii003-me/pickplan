@@ -27,20 +27,6 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen(true);
-      }
-      if (event.key === "Escape") {
-        setSearchOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  useEffect(() => {
     if (searchOpen) inputRef.current?.focus();
   }, [searchOpen]);
 
@@ -126,9 +112,6 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
               <span className="hidden flex-1 text-left sm:inline">
                 {stockSearchQuery || "Cari seluruh informasi stock..."}
               </span>
-              <kbd className="ml-auto hidden rounded-md border border-border bg-muted px-1.5 py-0.5 text-2xs font-semibold sm:inline">
-                Ctrl K
-              </kbd>
             </button>
           )}
         </div>
