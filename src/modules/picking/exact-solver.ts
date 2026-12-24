@@ -339,30 +339,25 @@ export function solveExactPicking(input: ExactPickingInput): ExactPickingResult 
       }
     }
 
-    const tierCanComplete = remainingDemand.every(
-      (item) => (tierStock.get(item.productNo) ?? 0) >= item.totalQty,
-    );
+    const tierTargets = remainingDemand
+      .map((item) => ({
+        ...item,
+        totalQty: Math.min(item.totalQty, tierStock.get(item.productNo) ?? 0),
+      }))
+      .filter((item) => item.totalQty > 0);
 
-    if (tierCanComplete) {
-      selectedLocations.push(...findMinimumCoveringLocations(tierLocations, remainingDemand));
-      for (const item of remainingDemand) remainingByProduct.set(item.productNo, 0);
-      break;
-    }
+    if (tierTargets.length === 0) continue;
 
-    const relevantLocations = tierLocations.filter((location) =>
-      [...location.stocks].some(([productNo, qty]) =>
-        qty > 0 && (remainingByProduct.get(productNo) ?? 0) > 0,
-      ),
-    );
-    selectedLocations.push(...relevantLocations);
+    selectedLocations.push(...findMinimumCoveringLocations(tierLocations, tierTargets));
 
-    for (const item of remainingDemand) {
-      const available = tierStock.get(item.productNo) ?? 0;
+    for (const item of tierTargets) {
       remainingByProduct.set(
         item.productNo,
-        Math.max(0, item.totalQty - available),
+        Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
       );
     }
+
+    if ([...remainingByProduct.values()].every((qty) => qty === 0)) break;
   }
 
   const evaluation = evaluateLocations(selectedLocations, demand);
