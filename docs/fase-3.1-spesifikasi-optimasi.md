@@ -58,7 +58,7 @@ Jika total stok eligible tidak mencukupi, tetap tampilkan rekomendasi parsial da
 Skenario S1–S6 pada dokumen optimasi menjadi acuan pengujian regresi. Implementasi harus mempertahankan kasus cakupan penuh, prioritas zona, efisiensi lokasi, stok parsial, dan penolakan stok tidak eligible.
 
 
-## 10. Implementasi Exact Solver — Fase 3.2
+## 9. Implementasi Exact Solver — Fase 3.2
 
 Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu membandingkan sembilan alternatif cluster menggunakan Final Score.
 
@@ -72,5 +72,5 @@ Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu memba
 
 Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi. Ambang perluasan tiga SKU tetap tersedia pada aturan Fase 3.1; integrasi ambang tersebut ke alur pemilihan kandidat perlu diverifikasi bersama alur aplikasi sebelum dianggap selesai.
 
-## 11. Batasan tahap
-Dokumen ini memfinalisasi keputusan bisnis Fase 3.1. Implementasi solver global lengkap, antarmuka rekomendasi, PDF, penyimpanan riwayat, dan integrasi database merupakan pekerjaan lanjutan dan tidak boleh dianggap selesai hanya karena aturan ini telah dikodekan.
+## 10. Batasan tahap
+Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi solver Fase 3.2. Solver exact tersedia pada modul picking; integrasi ambang perluasan tiga SKU ke alur pemilihan kandidat, antarmuka rekomendasi, PDF, penyimpanan riwayat, dan integrasi database masih merupakan pekerjaan lanjutan.
