@@ -46,7 +46,12 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
     totalEligibleQty += row.availableQty;
 
     const productNo = row.productNo.trim();
-    const key = `${productNo}::${parsedLocation.zone}-${parsedLocation.rackingPosition}-${parsedLocation.level}`;
+    const locationKey = [
+      parsedLocation.zone,
+      parsedLocation.rackingPosition,
+      parsedLocation.level,
+    ].join("-");
+    const key = `${productNo}::${locationKey}${parsedLocation.isDeep ? "D" : ""}`;
 
     const sourceDetail: StockSourceDetail = {
       invenNo: row.invenNo,
