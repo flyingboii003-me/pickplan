@@ -19,9 +19,11 @@ export interface WmsInventoryRow {
 
 export interface ParsedLocation {
   raw: string;
+  locationType: "rack" | "staging";
   zone: string;
-  rackingPosition: number;
-  level: number;
+  rackingPosition: number | null;
+  level: number | null;
+  stagingArea?: "A" | "B" | "C";
   isDoubleDeep: boolean;
   isDeep: boolean;
 }
