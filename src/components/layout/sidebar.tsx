@@ -1,0 +1,173 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { PackageCheck, X } from "lucide-react";
+import { navigation, type NavItem } from "@/config/navigation";
+import { cn } from "@/lib/utils";
+
+interface SidebarProps {
+  isOpen: boolean;
+  isCollapsed: boolean;
+  onCloseMobile: () => void;
+}
+
+function isRouteActive(pathname: string, href: string): boolean {
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function SidebarItem({
+  item,
+  collapsed,
+  pathname,
+  onNavigate,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  pathname: string;
+  onNavigate: () => void;
+}) {
+  const Icon = item.icon;
+  const active = !item.disabled && isRouteActive(pathname, item.href);
+
+  const itemClass = cn(
+    "flex w-full items-center gap-3 rounded-md px-3 py-[7px] text-left text-[13px] font-medium transition-colors duration-150",
+    active
+      ? "bg-primary/10 text-primary"
+      : item.disabled
+        ? "cursor-not-allowed text-muted-foreground/70"
+        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-foreground",
+    collapsed && "justify-center px-2",
+  );
+
+  const content = (
+    <>
+      <Icon className={cn("h-[16px] w-[16px] shrink-0", active && "text-primary")} />
+      {!collapsed && (
+        <>
+          <span className="flex-1 truncate">{item.title}</span>
+          {item.badge && (
+            <span
+              className={cn(
+                "rounded-md px-1.5 py-0.5 text-2xs font-semibold",
+                item.disabled
+                  ? "bg-muted text-muted-foreground"
+                  : "bg-primary/10 text-primary",
+              )}
+            >
+              {item.badge}
+            </span>
+          )}
+        </>
+      )}
+    </>
+  );
+
+  if (item.disabled) {
+    return (
+      <span
+        aria-disabled="true"
+        title={collapsed ? `${item.title} (${item.badge ?? "Segera"})` : undefined}
+        className={itemClass}
+      >
+        {content}
+      </span>
+    );
+  }
+
+  return (
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      title={collapsed ? item.title : undefined}
+      aria-label={collapsed ? item.title : undefined}
+      aria-current={active ? "page" : undefined}
+      className={itemClass}
+    >
+      {content}
+    </Link>
+  );
+}
+
+export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
+  const pathname = usePathname();
+
+  return (
+    <>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex flex-col border-r border-sidebar-border bg-sidebar transition-all duration-200",
+          "lg:relative lg:z-auto",
+          isCollapsed ? "w-[60px]" : "w-[252px]",
+          isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+        )}
+      >
+        <div className="flex h-[68px] items-center justify-between border-b border-sidebar-border px-4">
+          <Link
+            href="/"
+            aria-label="Pickplan beranda"
+            onClick={onCloseMobile}
+            className={cn("flex items-center gap-2.5", isCollapsed && "mx-auto")}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-card">
+              <PackageCheck className="h-5 w-5" />
+            </span>
+            {!isCollapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-[15px] font-bold leading-none text-foreground">
+                  Pickplan
+                </p>
+                <p className="mt-1 truncate text-2xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                  Outbound WMS
+                </p>
+              </div>
+            )}
+          </Link>
+
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="rounded-md p-1 text-muted-foreground hover:text-foreground lg:hidden"
+            aria-label="Tutup sidebar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Navigasi utama">
+          <div className="space-y-6">
+            {navigation.map((group) => (
+              <div key={group.label}>
+                {!isCollapsed && (
+                  <p className="mb-1.5 px-3 text-2xs font-semibold uppercase tracking-widest text-muted-foreground">
+                    {group.label}
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {group.items.map((item) => (
+                    <SidebarItem
+                      key={item.href}
+                      item={item}
+                      collapsed={isCollapsed}
+                      pathname={pathname}
+                      onNavigate={onCloseMobile}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </nav>
+      </aside>
+    </>
+  );
+}
