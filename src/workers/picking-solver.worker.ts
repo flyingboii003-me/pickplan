@@ -1,11 +1,13 @@
 import {
   solveGlobalExactPicking,
   type GlobalExactPickingInput,
+  type GlobalExactPickingProgress,
   type GlobalExactPickingResult,
 } from "@/modules/picking";
 
 type WorkerRequest = GlobalExactPickingInput;
 type WorkerResponse =
+  | { progress: GlobalExactPickingProgress }
   | { result: GlobalExactPickingResult }
   | { error: string };
 
@@ -17,7 +19,9 @@ const workerScope = self as unknown as {
 workerScope.onmessage = (event) => {
   try {
     workerScope.postMessage({
-      result: solveGlobalExactPicking(event.data),
+      result: solveGlobalExactPicking(event.data, (progress) => {
+        workerScope.postMessage({ progress });
+      }),
     });
   } catch (error) {
     workerScope.postMessage({
