@@ -1,7 +1,7 @@
 import type { ParsedLocation } from "@/types";
 
-const LOCATION_PATTERN = /^([A-Za-z]+)-(\\d+)-(\\d+)(D?)$/i;
-const STAGING_PATTERN = /^STG\\s+([ABC])$/i;
+const LOCATION_PATTERN = /^([A-Za-z]+)-(\d+)-(\d+)(D?)$/i;
+const STAGING_PATTERN = /^STG\s+([ABC])$/i;
 
 const DOUBLE_DEEP_ZONES = new Set([
   "NL",
