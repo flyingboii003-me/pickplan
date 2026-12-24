@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { usePickplan } from "@/components/pickplan/pickplan-provider";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
@@ -68,7 +68,7 @@ export function StockTable() {
   const { wmsRows, stockSearchQuery } = usePickplan();
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [currentPage, setCurrentPage] = useState(1);
+  const [pageState, setPageState] = useState({ query: "", page: 1 });
   const [pageSize, setPageSize] = useState(10);
   const [selectedRow, setSelectedRow] = useState<StockRow | null>(null);
 
@@ -124,15 +124,14 @@ export function StockTable() {
   }, [filteredRows, sortKey, sortDirection]);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const currentPage = pageState.query === stockSearchQuery
+    ? Math.min(pageState.page, totalPages)
+    : 1;
   const paginatedRows = sortedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [stockSearchQuery, pageSize]);
-
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(totalPages);
-  }, [currentPage, totalPages]);
+  function changePage(page: number) {
+    setPageState({ query: stockSearchQuery, page });
+  }
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -241,7 +240,10 @@ export function StockTable() {
                   <span>Baris per halaman</span>
                   <select
                     value={pageSize}
-                    onChange={(event) => setPageSize(Number(event.target.value))}
+                    onChange={(event) => {
+                      setPageSize(Number(event.target.value));
+                      setPageState({ query: stockSearchQuery, page: 1 });
+                    }}
                     className="h-8 rounded-md border border-border bg-background px-2 text-foreground"
                     aria-label="Jumlah baris per halaman"
                   >
@@ -261,7 +263,7 @@ export function StockTable() {
                     type="button"
                     variant="outline"
                     size="icon-sm"
-                    onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                    onClick={() => changePage(Math.max(1, currentPage - 1))}
                     disabled={currentPage === 1}
                     aria-label="Halaman sebelumnya"
                   >
@@ -274,7 +276,7 @@ export function StockTable() {
                     type="button"
                     variant="outline"
                     size="icon-sm"
-                    onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                    onClick={() => changePage(Math.min(totalPages, currentPage + 1))}
                     disabled={currentPage === totalPages}
                     aria-label="Halaman berikutnya"
                   >
