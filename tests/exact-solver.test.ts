@@ -193,3 +193,34 @@ test("DN is available in the cluster centered at pair eight", () => {
   assert.ok(result.clusterZones.includes("DN"));
   assert.equal(result.isComplete, true);
 });
+
+
+test("branch-and-bound keeps the exact minimum with many candidate locations", () => {
+  const stockGroups: EligibleStockGroup[] = [
+    stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+    stock("SKU-B", "NK-02-01", "NK", 10, 1, 2),
+  ];
+
+  for (let index = 3; index <= 52; index += 1) {
+    stockGroups.push(
+      stock(
+        index % 2 === 0 ? "SKU-A" : "SKU-B",
+        `NK-${String(index).padStart(2, "0")}-01`,
+        "NK",
+        1,
+        1,
+        index,
+      ),
+    );
+  }
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups,
+    demand: [demand("SKU-A", 10), demand("SKU-B", 10)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 2);
+  assert.deepEqual(result.selectedLocations, ["NK-01-01", "NK-02-01"]);
+});
