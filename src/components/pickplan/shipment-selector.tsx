@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Search } from "lucide-react";
 import {
@@ -35,6 +35,15 @@ export function ShipmentSelector() {
     key: string;
     result: GlobalExactPickingResult;
   } | null>(null);
+  const [isGeneratingRecommendation, setIsGeneratingRecommendation] = useState(false);
+  const [recommendationError, setRecommendationError] = useState<string | null>(null);
+  const solverWorkerRef = useRef<Worker | null>(null);
+
+  useEffect(() => {
+    return () => {
+      solverWorkerRef.current?.terminate();
+    };
+  }, []);
 
   const recommendationKey = [
     [...selectedOrderNos].sort().join(","),
@@ -48,15 +57,68 @@ export function ShipmentSelector() {
       : null;
 
   function generateRecommendation() {
-    if (!stockResult || !selectionValidation.isValid || aggregatedDemand.length === 0) return;
+    if (
+      !stockResult ||
+      !selectionValidation.isValid ||
+      aggregatedDemand.length === 0 ||
+      isGeneratingRecommendation
+    ) return;
 
-    setGeneratedRecommendation({
-      key: recommendationKey,
-      result: solveGlobalExactPicking({
+    solverWorkerRef.current?.terminate();
+    setIsGeneratingRecommendation(true);
+    setRecommendationError(null);
+    setGeneratedRecommendation(null);
+
+    try {
+      const worker = new Worker(
+        new URL("../../workers/picking-solver.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      solverWorkerRef.current = worker;
+
+      worker.onmessage = (event: MessageEvent<
+        | { result: GlobalExactPickingResult }
+        | { error: string }
+      >) => {
+        worker.terminate();
+        if (solverWorkerRef.current === worker) {
+          solverWorkerRef.current = null;
+        }
+        setIsGeneratingRecommendation(false);
+
+        if ("error" in event.data) {
+          setRecommendationError(event.data.error);
+          return;
+        }
+
+        setGeneratedRecommendation({
+          key: recommendationKey,
+          result: event.data.result,
+        });
+      };
+
+      worker.onerror = () => {
+        worker.terminate();
+        if (solverWorkerRef.current === worker) {
+          solverWorkerRef.current = null;
+        }
+        setIsGeneratingRecommendation(false);
+        setRecommendationError(
+          "Proses optimasi gagal dijalankan. Silakan coba kembali.",
+        );
+      };
+
+      worker.postMessage({
         stockGroups: stockResult.eligibleGroups,
         demand: aggregatedDemand,
-      }),
-    });
+      });
+    } catch {
+      solverWorkerRef.current = null;
+      setIsGeneratingRecommendation(false);
+      setRecommendationError(
+        "Web Worker tidak dapat dijalankan pada browser ini.",
+      );
+    }
   }
 
   const filteredShipments = useMemo(() => {
@@ -256,13 +318,27 @@ export function ShipmentSelector() {
                 type="button"
                 size="sm"
                 onClick={generateRecommendation}
-                disabled={!stockResult || stockResult.eligibleGroups.length === 0}
+                disabled={
+                  !stockResult ||
+                  stockResult.eligibleGroups.length === 0 ||
+                  isGeneratingRecommendation
+                }
               >
-                Buat Rekomendasi Picking
+                {isGeneratingRecommendation
+                  ? "Menghitung Rekomendasi..."
+                  : "Buat Rekomendasi Picking"}
               </Button>
             </div>
           </CardHeader>
           <CardContent>
+            {recommendationError && (
+              <div
+                role="alert"
+                className="mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {recommendationError}
+              </div>
+            )}
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="data-table w-full border-collapse text-left text-xs">
                 <thead className="border-b border-border bg-muted/60 text-muted-foreground">
