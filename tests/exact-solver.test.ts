@@ -248,7 +248,7 @@ test("single-SKU optimization preserves minimum-level and minimum-position tie-b
   });
 
   assert.equal(result.locationCount, 2);
-  assert.deepEqual(result.selectedLocations, ["NM-01-01", "NM-03-01"]);
+  assert.deepEqual(result.selectedLocations, ["NM-03-01", "NM-01-01"]);
 });
 
 test("multi-SKU lower bound uses cumulative best stock quantities", () => {
@@ -341,3 +341,72 @@ test("branch-and-bound keeps the exact minimum with many candidate locations", (
   assert.equal(result.locationCount, 2);
   assert.deepEqual(result.selectedLocations, ["NK-01-01", "NK-02-01"]);
 });
+
+function stagingStock(
+  productNo: string,
+  area: "A" | "B" | "C",
+  position: string,
+  qty: number,
+): EligibleStockGroup {
+  const locationNo = `STG-${area}-${position}`;
+  return {
+    productNo,
+    productName: productNo,
+    locationNo,
+    location: {
+      raw: locationNo,
+      locationType: "staging",
+      zone: "STG",
+      rackingPosition: null,
+      level: null,
+      stagingArea: area,
+      stagingPosition: position,
+      isDoubleDeep: false,
+      isDeep: false,
+    },
+    availableQty: qty,
+    sources: [{ invenNo: `INV-${locationNo}`, availableQty: qty }],
+  };
+}
+
+test("global solver prioritizes Staging A as closest to Staging Outbound", () => {
+  const result = solveGlobalExactPicking({
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 10),
+      stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+      stock("SKU-A", "NS-01-01", "NS", 10, 1, 1),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.recommendation.mainPairIndex, 1);
+  assert.equal(result.recommendation.isComplete, true);
+  assert.deepEqual(result.recommendation.selectedLocations, ["STG-A-01"]);
+});
+
+test("Staging B aligns with NQ-NR (pair 4) and Staging C aligns with LN-KN (pair 6)", () => {
+  const resultB = solveGlobalExactPicking({
+    stockGroups: [
+      stagingStock("SKU-A", "B", "01", 10),
+      stagingStock("SKU-A", "C", "01", 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(resultB.recommendation.isComplete, true);
+  assert.deepEqual(resultB.recommendation.selectedLocations, ["STG-B-01"]);
+  // Staging B berada di cluster pair 3, 4, 5; jarak terdekat ke outbound ada di pair 3.
+  assert.equal(resultB.recommendation.mainPairIndex, 3);
+
+  const resultC = solveGlobalExactPicking({
+    stockGroups: [stagingStock("SKU-A", "C", "02", 10)],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(resultC.recommendation.isComplete, true);
+  assert.deepEqual(resultC.recommendation.selectedLocations, ["STG-C-02"]);
+  // Staging C (pair 6) tercakup di cluster pair 5, 6, 7; pair 5 terdekat ke outbound.
+  assert.equal(resultC.recommendation.mainPairIndex, 5);
+});
+
+

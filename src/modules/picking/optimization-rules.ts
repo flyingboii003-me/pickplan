@@ -1,4 +1,4 @@
-import type { CoverageInput, ClusterScore, ZonePair } from "@/types";
+import type { CoverageInput, ClusterScore, ParsedLocation, ZonePair } from "@/types";
 
 export const ZONE_PAIRS: readonly ZonePair[] = [
   { pairIndex: 1, zones: ["NK", "NL"] },
@@ -16,10 +16,31 @@ export const DN_ZONE = "DN";
 export const DN_PAIR_INDEX = 9;
 export const MIN_SKU_BEFORE_EXPANSION = 3;
 
+export const STAGING_AREA_PAIR_INDEX: Record<"A" | "B" | "C", number> = {
+  A: 1, // Terdekat dengan Staging Outbound (setara NK-NL)
+  B: 4, // Membentang NQ-KN, terdekat dengan NQ-NR
+  C: 6, // Terdekat dengan Staging Inbound, berhadapan LN-GN (setara LN-KN)
+};
+
 export function getPairIndex(zone: string): number | null {
   const normalized = zone.trim().toUpperCase();
   if (normalized === DN_ZONE) return DN_PAIR_INDEX;
   return ZONE_PAIRS.find(({ zones }) => zones.includes(normalized))?.pairIndex ?? null;
+}
+
+export function getLocationPairIndex(location: ParsedLocation): number | null {
+  if (location.locationType === "staging") {
+    const area =
+      location.stagingArea ??
+      (/^STG-([ABC])-/i.exec(location.raw)?.[1]?.toUpperCase() as
+        | "A"
+        | "B"
+        | "C"
+        | undefined);
+    return area ? STAGING_AREA_PAIR_INDEX[area] : null;
+  }
+
+  return getPairIndex(location.zone);
 }
 
 export function getZoneCluster(pairIndex: number): string[] {
@@ -52,7 +73,7 @@ export function calculateClusterScore(input: {
     coverage.totalDemandQty,
   );
   const coverageScore = 0.5 * skuCoverage + 0.5 * quantityCoverage;
-  const zoneDistanceScore = Math.max(0, Math.min(1, 1 - (pairIndex - 1) / 10));
+  const zoneDistanceScore = Math.max(0, Math.min(1, (10 - (pairIndex - 1)) / 10));
   const locationEfficiencyScore = safeRatio(minimumLocations, alternativeLocations);
   return {
     skuCoverage,

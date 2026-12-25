@@ -17,9 +17,13 @@ import {
 test("parseLocationNo memvalidasi format [Zone]-[Posisi Racking]-[Level]", () => {
   assert.deepEqual(parseLocationNo("dn-01-2"), {
     raw: "dn-01-2",
+    locationType: "rack",
     zone: "DN",
     rackingPosition: 1,
     level: 2,
+    stagingPosition: null,
+    isDoubleDeep: false,
+    isDeep: false,
   });
 
   assert.equal(parseLocationNo("INVALID"), null);

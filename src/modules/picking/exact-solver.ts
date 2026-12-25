@@ -1,9 +1,15 @@
-import type { ClusterScore, EligibleStockGroup, PickingAllocation, SkuDemandGap } from "@/types";
+import type {
+  ClusterScore,
+  EligibleStockGroup,
+  ParsedLocation,
+  PickingAllocation,
+  SkuDemandGap,
+} from "@/types";
 import type { AggregatedSkuDemand } from "@/modules/shipment/shipment-planner";
 import {
   calculateClusterScore,
   compareAllocationTieBreak,
-  getPairIndex,
+  getLocationPairIndex,
   getZoneCluster,
   shouldExpandZoneSearch,
 } from "./optimization-rules";
@@ -50,8 +56,21 @@ interface CandidateEvaluation {
   lowestRackingPosition: number;
 }
 
-function getLocationTier(zone: string, mainPairIndex: number): number | null {
-  const pairIndex = getPairIndex(zone);
+function getLocationLevel(location: ParsedLocation): number {
+  if (location.locationType === "staging") return 0;
+  return location.level ?? Number.MAX_SAFE_INTEGER;
+}
+
+function getLocationPosition(location: ParsedLocation): number {
+  if (location.locationType === "staging") {
+    const pos = location.stagingPosition ? Number(location.stagingPosition) : NaN;
+    return Number.isFinite(pos) ? pos : Number.MAX_SAFE_INTEGER;
+  }
+  return location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+}
+
+function getLocationTier(location: ParsedLocation, mainPairIndex: number): number | null {
+  const pairIndex = getLocationPairIndex(location);
   if (pairIndex === null) return null;
   const firstClusterPair = Math.max(1, mainPairIndex - 1);
   const lastClusterPair = Math.min(9, mainPairIndex + 1);
@@ -71,12 +90,11 @@ function buildLocationCandidates(
   for (const group of stockGroups) {
     if (
       !requiredProducts.has(group.productNo) ||
-      group.location.locationType !== "rack" ||
       !Number.isFinite(group.availableQty) ||
       group.availableQty <= 0
     ) continue;
 
-    const tier = getLocationTier(group.location.zone, mainPairIndex);
+    const tier = getLocationTier(group.location, mainPairIndex);
     if (tier === null) continue;
 
     let candidate = byLocation.get(group.locationNo);
@@ -84,8 +102,8 @@ function buildLocationCandidates(
       candidate = {
         locationNo: group.locationNo,
         tier,
-        level: group.location.level ?? Number.MAX_SAFE_INTEGER,
-        rackingPosition: group.location.rackingPosition ?? Number.MAX_SAFE_INTEGER,
+        level: getLocationLevel(group.location),
+        rackingPosition: getLocationPosition(group.location),
         stocks: new Map(),
         groups: [],
       };
@@ -624,7 +642,10 @@ function findMinimumCoveringLocations(
         minimumAvailableLevel,
       );
 
-      if (bestPossibleLowestLevel > bestEvaluation.lowestLevel) return;
+      if (bestPossibleLowestLevel > bestEvaluation.lowestLevel) {
+        profile.tieBreakPruned += 1;
+        return;
+      }
       if (bestPossibleLowestLevel === bestEvaluation.lowestLevel) {
         const bestPossibleLowestRackingPosition = Math.min(
           currentLowestRackingPosition,
@@ -718,15 +739,11 @@ export function solveExactPicking(
     );
 
   const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
-  const clusterZones = new Set(getZoneCluster(input.mainPairIndex));
-  if (input.mainPairIndex >= 8) clusterZones.add("DN");
-
   const requiredProducts = new Set(demand.map((item) => item.productNo));
   const distinctRequiredSkusWithStock = new Set(
     input.stockGroups
       .filter((group) =>
-        group.location.locationType === "rack" &&
-        clusterZones.has(group.location.zone) &&
+        getLocationTier(group.location, input.mainPairIndex) === 0 &&
         requiredProducts.has(group.productNo) &&
         Number.isFinite(group.availableQty) &&
         group.availableQty > 0
@@ -877,12 +894,13 @@ function getClusterCoverage(
   totalDemandQty: number;
   demandCoveredByClusterQty: number;
 } {
-  const clusterZones = new Set(getZoneCluster(mainPairIndex));
-  if (mainPairIndex >= 8) clusterZones.add("DN");
-
   const stockByProduct = new Map<string, number>();
   for (const group of stockGroups) {
-    if (clusterZones.has(group.location.zone)) {
+    if (
+      getLocationTier(group.location, mainPairIndex) === 0 &&
+      Number.isFinite(group.availableQty) &&
+      group.availableQty > 0
+    ) {
       stockByProduct.set(
         group.productNo,
         (stockByProduct.get(group.productNo) ?? 0) + group.availableQty,
@@ -972,7 +990,12 @@ export function solveGlobalExactPicking(
     });
   }
   const scoringStartedAt = performance.now();
-  const minimumLocations = Math.min(...plans.map((plan) => plan.locationCount));
+  const completePlans = plans.filter((plan) => plan.isComplete && plan.locationCount > 0);
+  const nonEmptyPlans = plans.filter((plan) => plan.locationCount > 0);
+  const baselinePlans = completePlans.length > 0 ? completePlans : nonEmptyPlans;
+  const minimumLocations = baselinePlans.length > 0
+    ? Math.min(...baselinePlans.map((plan) => plan.locationCount))
+    : 0;
   const scored = plans.map((plan) => ({
     plan,
     score: calculateClusterScore({
@@ -983,29 +1006,30 @@ export function solveGlobalExactPicking(
     }),
   }));
 
+  const SCORE_EPSILON = 1e-12;
   scored.sort((left, right) => {
     const scoreDifference = right.score.finalScore - left.score.finalScore;
-    if (Math.abs(scoreDifference) > Number.EPSILON) return scoreDifference;
+    if (Math.abs(scoreDifference) > SCORE_EPSILON) return scoreDifference;
 
     const leftTieBreak = {
       locationCount: left.plan.locationCount,
       lowestLevel: left.plan.allocations.reduce(
-        (min, item) => Math.min(min, item.location.level ?? Number.MAX_SAFE_INTEGER),
+        (min, item) => Math.min(min, getLocationLevel(item.location)),
         Number.MAX_SAFE_INTEGER,
       ),
       lowestRackingPosition: left.plan.allocations.reduce(
-        (min, item) => Math.min(min, item.location.rackingPosition ?? Number.MAX_SAFE_INTEGER),
+        (min, item) => Math.min(min, getLocationPosition(item.location)),
         Number.MAX_SAFE_INTEGER,
       ),
     };
     const rightTieBreak = {
       locationCount: right.plan.locationCount,
       lowestLevel: right.plan.allocations.reduce(
-        (min, item) => Math.min(min, item.location.level ?? Number.MAX_SAFE_INTEGER),
+        (min, item) => Math.min(min, getLocationLevel(item.location)),
         Number.MAX_SAFE_INTEGER,
       ),
       lowestRackingPosition: right.plan.allocations.reduce(
-        (min, item) => Math.min(min, item.location.rackingPosition ?? Number.MAX_SAFE_INTEGER),
+        (min, item) => Math.min(min, getLocationPosition(item.location)),
         Number.MAX_SAFE_INTEGER,
       ),
     };

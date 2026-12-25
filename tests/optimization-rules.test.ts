@@ -3,16 +3,28 @@ import assert from "node:assert/strict";
 import {
   calculateClusterScore,
   compareAllocationTieBreak,
+  getLocationPairIndex,
   getPairIndex,
   getZoneCluster,
   shouldExpandZoneSearch,
 } from "../src/modules/picking/optimization-rules";
+import { parseLocationNo } from "../src/modules/validation/location-parser";
 
 test("zone pair indexes and DN use index 9", () => {
   assert.equal(getPairIndex("NM"), 2);
   assert.equal(getPairIndex("NN"), 2);
   assert.equal(getPairIndex("DN"), 9);
   assert.equal(getPairIndex("UNKNOWN"), null);
+});
+
+test("staging A, B, and C map to pair indexes 1, 4 (NQ-NR), and 6 (LN-KN)", () => {
+  const stgA = parseLocationNo("STG-A-01");
+  const stgB = parseLocationNo("STG-B-02");
+  const stgC = parseLocationNo("STG-C-03");
+  assert.ok(stgA && stgB && stgC);
+  assert.equal(getLocationPairIndex(stgA), 1);
+  assert.equal(getLocationPairIndex(stgB), 4);
+  assert.equal(getLocationPairIndex(stgC), 6);
 });
 
 test("cluster includes center pair and adjacent pairs", () => {
