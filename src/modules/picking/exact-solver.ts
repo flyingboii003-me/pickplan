@@ -149,20 +149,13 @@ function buildLocationCandidates(
 function limitDeepGroupQty(
   group: EligibleStockGroup,
   demandQty: number,
-  allStockGroups: EligibleStockGroup[],
-  consumedFrontLocations: Set<string>,
+  remainingFrontStockByProduct: Map<string, number>,
 ): { group: EligibleStockGroup; allowLoose: boolean } | null {
   const upp = group.skuUnitQty;
   if (!Number.isInteger(upp) || (upp ?? 0) <= 0) return null;
 
-  const hasUnconsumedFrontStock = allStockGroups.some((stock) =>
-    stock.productNo === group.productNo &&
-    !stock.location.isDeep &&
-    !consumedFrontLocations.has(stock.locationNo) &&
-    stock.location.locationType === "rack" &&
-    Number.isFinite(stock.availableQty) &&
-    stock.availableQty > 0
-  );
+  const hasUnconsumedFrontStock =
+    (remainingFrontStockByProduct.get(group.productNo) ?? 0) > 0;
 
   const fullPalletQty = Math.min(
     Math.floor(group.availableQty / upp!) * upp!,
@@ -191,9 +184,8 @@ function limitDeepGroupQty(
 
 function buildDeepLocationCandidates(
   locations: LocationCandidate[],
-  stockGroups: EligibleStockGroup[],
   demand: DemandItem[],
-  consumedFrontLocations: Set<string>,
+  remainingFrontStockByProduct: Map<string, number>,
 ): LocationCandidate[] {
   const demandByProduct = new Map(demand.map((item) => [item.productNo, item.totalQty]));
   return locations.flatMap((location) => {
@@ -202,8 +194,7 @@ function buildDeepLocationCandidates(
       const limited = limitDeepGroupQty(
         group,
         demandByProduct.get(group.productNo) ?? 0,
-        stockGroups,
-        consumedFrontLocations,
+        remainingFrontStockByProduct,
       );
       if (!limited) return [];
       if (limited.allowLoose) looseAllowedProducts.add(group.productNo);
@@ -1202,6 +1193,28 @@ export function solveExactPicking(
   }
   // Double Deep is a global last resort: process it only after rack stock
   // from every eligible tier has been considered for the remaining demand.
+  const rackAvailableByProductForDeep = new Map<string, number>();
+  for (const location of locations) {
+    if (location.isDeep) continue;
+    for (const group of location.groups) {
+      if (group.location.locationType !== "rack") continue;
+      rackAvailableByProductForDeep.set(
+        group.productNo,
+        (rackAvailableByProductForDeep.get(group.productNo) ?? 0) + group.availableQty,
+      );
+    }
+  }
+  const remainingFrontStockByProduct = new Map(
+    demand.map((item) => [
+      item.productNo,
+      Math.max(
+        0,
+        (rackAvailableByProductForDeep.get(item.productNo) ?? 0) -
+          (rackAllocatedByProduct.get(item.productNo) ?? 0),
+      ),
+    ]),
+  );
+
   for (const tier of tiers) {
     const remainingDemand = demand
       .map((item) => ({
@@ -1216,13 +1229,8 @@ export function solveExactPicking(
     );
     const deepLocations = buildDeepLocationCandidates(
       tierLocations,
-      input.stockGroups,
       remainingDemand,
-      new Set(
-        selectedLocations
-          .filter((selected) => !selected.isDeep)
-          .map((selected) => selected.locationNo),
-      ),
+      remainingFrontStockByProduct,
     );
     const relevantDeepLocations = deepLocations.filter((location) =>
       remainingDemand.some((item) => location.stocks.has(item.productNo))
