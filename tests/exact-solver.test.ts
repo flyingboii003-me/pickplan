@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { EligibleStockGroup } from "../src/types";
-import { solveExactPicking, solveGlobalExactPicking } from "../src/modules/picking/exact-solver";
+import {
+  solveExactPicking,
+  solveGlobalExactPicking,
+  type ExactPickingPairProfile,
+} from "../src/modules/picking/exact-solver";
 import type { AggregatedSkuDemand } from "../src/modules/shipment/shipment-planner";
 
 function stock(
@@ -534,7 +538,7 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
     ),
   );
 
-  let profile: Parameters<NonNullable<Parameters<typeof solveExactPicking>[2]>>[0] | null = null;
+  let profile: ExactPickingPairProfile | null = null;
   const result = solveExactPicking(
     {
       mainPairIndex: 1,
