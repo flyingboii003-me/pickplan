@@ -20,6 +20,15 @@ import type {
 } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
+const PICKING_LOCATION_ROUTE = [
+  "NK", "NL", "NM", "NN", "NO", "NP", "NQ", "NR", "NS", "NT",
+  "LN", "KN", "JN", "IN", "HN", "GN", "FN", "EN", "DN",
+] as const;
+
+const PICKING_LOCATION_ROUTE_ORDER = new Map(
+  PICKING_LOCATION_ROUTE.map((zone, index) => [zone, index]),
+);
+
 export function ShipmentSelector() {
   const {
     wmsRows,
@@ -77,6 +86,41 @@ export function ShipmentSelector() {
     generatedRecommendation?.key === recommendationKey
       ? generatedRecommendation.result
       : null;
+
+  const sortedAllocations = useMemo(() => {
+    if (!recommendation) return [];
+
+    return recommendation.recommendation.allocations
+      .map((allocation, index) => ({ allocation, index }))
+      .sort((a, b) => {
+        const zoneOrderA =
+          PICKING_LOCATION_ROUTE_ORDER.get(a.allocation.location.zone) ??
+          Number.MAX_SAFE_INTEGER;
+        const zoneOrderB =
+          PICKING_LOCATION_ROUTE_ORDER.get(b.allocation.location.zone) ??
+          Number.MAX_SAFE_INTEGER;
+
+        if (zoneOrderA !== zoneOrderB) return zoneOrderA - zoneOrderB;
+
+        const positionA =
+          a.allocation.location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+        const positionB =
+          b.allocation.location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+        if (positionA !== positionB) return positionA - positionB;
+
+        const levelA = a.allocation.location.level ?? Number.MAX_SAFE_INTEGER;
+        const levelB = b.allocation.location.level ?? Number.MAX_SAFE_INTEGER;
+        if (levelA !== levelB) return levelA - levelB;
+
+        const locationOrder = a.allocation.locationNo.localeCompare(
+          b.allocation.locationNo,
+          undefined,
+          { numeric: true },
+        );
+        return locationOrder || a.index - b.index;
+      })
+      .map(({ allocation }) => allocation);
+  }, [recommendation]);
 
   function generateRecommendation() {
     if (
@@ -494,7 +538,7 @@ export function ShipmentSelector() {
 
               <div>
                 <h3 className="mb-2 text-sm font-semibold">Rincian Alokasi</h3>
-                {recommendation.recommendation.allocations.length > 0 ? (
+                {sortedAllocations.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-border">
                     <table className="data-table w-full border-collapse text-left text-xs">
                       <thead className="border-b border-border bg-muted/60 text-muted-foreground">
@@ -507,7 +551,7 @@ export function ShipmentSelector() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border bg-card">
-                        {recommendation.recommendation.allocations.map((allocation, index) => (
+                        {sortedAllocations.map((allocation, index) => (
                           <tr key={`${allocation.contactOrderNo}-${allocation.productNo}-${allocation.locationNo}-${index}`}>
                             <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.contactOrderNo}</td>
                             <td className="px-3 py-2">
