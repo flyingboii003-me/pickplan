@@ -68,6 +68,8 @@ Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu memba
 - Kedua sisi dengan jarak sama berada pada tier yang sama dan dapat digunakan bersamaan.
 - Alokasi dikonsumsi dari tier terdekat terlebih dahulu. Jika stok tier cluster utama secara agregat cukup, lokasi luar cluster tidak digunakan.
 - Untuk setiap tier, solver mengevaluasi subset lokasi secara exhaustive dan memilih jumlah lokasi minimum yang dapat mengambil seluruh stok tier yang masih dibutuhkan (dibatasi oleh sisa demand). Tier berikutnya hanya diperiksa jika sisa demand belum terpenuhi. Jika stok seluruh tier tidak cukup, hasil berupa alokasi parsial.
+- Pencarian menggunakan pendekatan Hybrid Optimization. Greedy Construction membentuk solusi awal, lalu Local Improvement menghapus lokasi yang tidak diperlukan tanpa mengurangi cakupan demand. Branch and Bound melanjutkan pencarian exact untuk memperbaiki solusi awal.
+- Setiap pencarian Branch and Bound dibatasi maksimal 25.000 node atau 200 ms, mana yang tercapai lebih dahulu. Jika batas tercapai, solver mengembalikan solusi terbaik yang telah ditemukan dan menandai `searchBudgetReached` pada profiling. Hasil tetap dapat digunakan sebagai rekomendasi feasible, tetapi optimalitas pencarian tersebut tidak dijamin.
 - Zone Distance Score tetap menggunakan Pair Index main cluster, bukan zona lokasi yang akhirnya terpakai.
 - Alokasi tetap dipecah kembali berdasarkan Contact Order No dan menyertakan rincian sumber stok.
 
