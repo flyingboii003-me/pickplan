@@ -167,6 +167,25 @@ test("Double Deep can supply below-UPP loose quantity when it is the only stock 
   );
 });
 
+test("Double Deep loose picking stays blocked while rack stock remains below a full UPP", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+  const front = stock("SKU-A", "NS-01-01", "NS", 70);
+  front.skuUnitQty = 65;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep, front],
+    demand: [demand("SKU-A", 70)],
+  });
+
+  assert.equal(result.allocatedQty, 65);
+  assert.equal(result.demandGaps[0].shortageQty, 5);
+  assert.equal(result.allocations.some((allocation) => allocation.locationNo === "NP-28-1D"), false);
+});
+
 test("Double Deep loose picking waits until rack stock in farther tiers is consumed", () => {
   const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
   deep.location.isDeep = true;
