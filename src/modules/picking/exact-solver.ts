@@ -291,8 +291,17 @@ function buildResult(
   const allocatedByProduct = new Map<string, number>();
   const sourceRemaining = new WeakMap<EligibleStockGroup, number[]>();
 
-  for (const location of evaluation.locations) {
-    for (const group of location.groups) {
+  const orderedGroups = evaluation.locations
+    .flatMap((location) => location.groups.map((group) => ({ location, group })))
+    .sort((left, right) => {
+      const leftLoose = left.location.isDeep &&
+        left.location.looseAllowedProducts.has(left.group.productNo) ? 1 : 0;
+      const rightLoose = right.location.isDeep &&
+        right.location.looseAllowedProducts.has(right.group.productNo) ? 1 : 0;
+      return leftLoose - rightLoose;
+    });
+
+  for (const { location, group } of orderedGroups) {
       const remainingDemand =
         (evaluation.allocatedByProduct.get(group.productNo) ?? 0) -
         (allocatedByProduct.get(group.productNo) ?? 0);
@@ -339,7 +348,6 @@ function buildResult(
         });
         shipmentRemaining -= shipmentQty;
       }
-    }
   }
 
   const demandGaps = demand.map((item) => {
