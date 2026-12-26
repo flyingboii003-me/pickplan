@@ -871,7 +871,6 @@ export function solveExactPicking(
   ).filter((location) => shouldExpand || location.tier === 0);
   const preprocessingMs = performance.now() - pairStartedAt;
   const selectedLocations: LocationCandidate[] = [];
-  const stagingFullAllocatedByProduct = new Map<string, number>();
   const rackAllocatedByProduct = new Map<string, number>();
   const tierProfiles: ExactPickingTierProfile[] = [];
   const remainingByProduct = new Map(
@@ -980,12 +979,7 @@ export function solveExactPicking(
           item.productNo,
           Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
         );
-        if (phase === "staging") {
-          stagingFullAllocatedByProduct.set(
-            item.productNo,
-            (stagingFullAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
-          );
-        } else {
+        if (phase !== "staging") {
           rackAllocatedByProduct.set(
             item.productNo,
             (rackAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
