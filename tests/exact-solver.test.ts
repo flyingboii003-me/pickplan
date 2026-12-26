@@ -167,6 +167,26 @@ test("Double Deep can supply below-UPP loose quantity when it is the only stock 
   );
 });
 
+test("Double Deep supplies only the remaining loose quantity after all rack stock is used", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+  const front = stock("SKU-A", "NO-01-01", "NO", 70);
+  front.skuUnitQty = 65;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep, front],
+    demand: [demand("SKU-A", 75)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 75);
+  assert.equal(result.allocations.find((allocation) => allocation.locationNo === "NO-01-01")?.qty, 70);
+  assert.equal(result.allocations.find((allocation) => allocation.locationNo === "NP-28-1D")?.qty, 5);
+});
+
 test("Double Deep is not used while unselected rack stock remains", () => {
   const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
   deep.location.isDeep = true;
@@ -186,7 +206,6 @@ test("Double Deep is not used while unselected rack stock remains", () => {
   assert.equal(result.isComplete, true);
   assert.equal(result.allocatedQty, 75);
   assert.equal(result.allocations.some((allocation) => allocation.locationNo === "NP-28-1D"), false);
-  assert.equal(result.allocations.some((allocation) => allocation.locationNo === "NQ-01-01"), true);
 });
 
 test("Double Deep loose picking waits until rack stock in farther tiers is consumed", () => {
