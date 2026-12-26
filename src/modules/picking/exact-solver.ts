@@ -1251,7 +1251,7 @@ export function solveExactPicking(
     if (sources.length === 0) continue;
 
     const tier = getLocationTier(group.location, input.mainPairIndex);
-    if (tier === null || (!shouldExpand && tier !== 0)) continue;
+    if (tier === null) continue;
 
     const looseGroup = { ...group, availableQty: allowedQty, sources };
     let candidate = looseStagingByLocation.get(group.locationNo);
