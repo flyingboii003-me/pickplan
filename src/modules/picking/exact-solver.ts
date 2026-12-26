@@ -1118,7 +1118,10 @@ export function solveExactPicking(
   }
 
   const resultBuildStartedAt = performance.now();
-  const evaluation = evaluateLocations(selectedLocations, demand);
+  const uniqueSelectedLocations = [
+    ...new Map(selectedLocations.map((location) => [location.locationNo, location])).values(),
+  ];
+  const evaluation = evaluateLocations(uniqueSelectedLocations, demand);
   const result = buildResult(input.mainPairIndex, demand, evaluation);
   const resultBuildMs = performance.now() - resultBuildStartedAt;
   onProfile?.({
