@@ -155,14 +155,11 @@ function limitDeepGroupQty(
   const upp = group.skuUnitQty;
   if (!Number.isInteger(upp) || (upp ?? 0) <= 0) return null;
 
-  const pairIndex = getLocationPairIndex(group.location);
-  const nearbyZones = pairIndex === null ? [] : getZoneCluster(pairIndex);
-  const hasNearbyFrontStock = allStockGroups.some((stock) =>
+  const hasUnconsumedFrontStock = allStockGroups.some((stock) =>
     stock.productNo === group.productNo &&
     !stock.location.isDeep &&
     !consumedFrontLocations.has(stock.locationNo) &&
     stock.location.locationType === "rack" &&
-    nearbyZones.includes(stock.location.zone) &&
     Number.isFinite(stock.availableQty) &&
     stock.availableQty > 0
   );
@@ -171,7 +168,7 @@ function limitDeepGroupQty(
     Math.floor(group.availableQty / upp!) * upp!,
     Math.floor(demandQty / upp!) * upp!,
   );
-  const looseQty = hasNearbyFrontStock
+  const looseQty = hasUnconsumedFrontStock
     ? 0
     : Math.min(
         Math.max(0, group.availableQty - fullPalletQty),
@@ -188,7 +185,7 @@ function limitDeepGroupQty(
   });
   return {
     group: { ...group, availableQty: allowedQty, sources },
-    allowLoose: !hasNearbyFrontStock,
+    allowLoose: !hasUnconsumedFrontStock,
   };
 }
 
@@ -1104,7 +1101,7 @@ export function solveExactPicking(
       searchBudgetReached: false,
     };
 
-    for (const phase of ["staging", "rack", "deep"] as const) {
+    for (const phase of ["staging", "rack"] as const) {
       const remainingDemand = demand
         .map((item) => ({
           ...item,
@@ -1203,6 +1200,87 @@ export function solveExactPicking(
     if (tierProfile.candidateLocations > 0) tierProfiles.push(tierProfile);
     if ([...remainingByProduct.values()].every((qty) => qty === 0)) break;
   }
+  // Double Deep is a global last resort: process it only after rack stock
+  // from every eligible tier has been considered for the remaining demand.
+  for (const tier of tiers) {
+    const remainingDemand = demand
+      .map((item) => ({
+        ...item,
+        totalQty: remainingByProduct.get(item.productNo) ?? 0,
+      }))
+      .filter((item) => item.totalQty > 0);
+    if (remainingDemand.length === 0) break;
+
+    const tierLocations = locations.filter(
+      (location) => location.tier === tier && location.isDeep,
+    );
+    const deepLocations = buildDeepLocationCandidates(
+      tierLocations,
+      input.stockGroups,
+      remainingDemand,
+      new Set(
+        selectedLocations
+          .filter((selected) => !selected.isDeep)
+          .map((selected) => selected.locationNo),
+      ),
+    );
+    const relevantDeepLocations = deepLocations.filter((location) =>
+      remainingDemand.some((item) => location.stocks.has(item.productNo))
+    );
+    if (relevantDeepLocations.length === 0) continue;
+
+    const deepProfile: ExactPickingTierProfile = {
+      tier,
+      candidateLocations: relevantDeepLocations.length,
+      candidateLocationsPerSku: demand.map((item) =>
+        relevantDeepLocations.filter((location) => location.stocks.has(item.productNo)).length,
+      ),
+      visitedNodes: 0,
+      maxDepth: 0,
+      feasibleSolutions: 0,
+      availabilityPruned: 0,
+      locationBoundPruned: 0,
+      tieBreakPruned: 0,
+      greedySeedMs: 0,
+      searchMs: 0,
+      searchBudgetReached: false,
+    };
+
+    const deepStock = new Map<string, number>();
+    for (const location of relevantDeepLocations) {
+      for (const [productNo, qty] of location.stocks) {
+        deepStock.set(productNo, (deepStock.get(productNo) ?? 0) + qty);
+      }
+    }
+    const deepTargets = remainingDemand
+      .map((item) => ({
+        ...item,
+        totalQty: Math.min(item.totalQty, deepStock.get(item.productNo) ?? 0),
+      }))
+      .filter((item) => item.totalQty > 0);
+    if (deepTargets.length === 0) continue;
+
+    const selectedDeepLocations = findMinimumCoveringLocations(
+      relevantDeepLocations,
+      deepTargets,
+      deepProfile,
+      onProgress,
+    );
+    selectedLocations.push(...selectedDeepLocations);
+
+    for (const item of deepTargets) {
+      remainingByProduct.set(
+        item.productNo,
+        Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
+      );
+      rackAllocatedByProduct.set(
+        item.productNo,
+        (rackAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
+      );
+    }
+    tierProfiles.push(deepProfile);
+  }
+
   // Loose Staging stock is a last resort: every eligible rack location in
   // the solver's relevant search scope must have been consumed for that SKU.
   const rackAvailableByProduct = new Map<string, number>();
