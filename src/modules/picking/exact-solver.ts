@@ -1101,25 +1101,14 @@ export function solveExactPicking(
         .filter((item) => item.totalQty > 0);
       if (remainingDemand.length === 0) break;
 
-      const phaseLocations = phase === "deep"
-        ? buildDeepLocationCandidates(
-            tierLocations.filter((location) => location.isDeep),
-            input.stockGroups,
-            remainingDemand,
-            new Set(
-              selectedLocations
-                .filter((selected) => !selected.isDeep)
-                .map((selected) => selected.locationNo),
-            ),
-          )
-        : tierLocations.filter((location) =>
-            !location.isDeep &&
-            location.groups.some((group) =>
-              phase === "staging"
-                ? group.location.locationType === "staging"
-                : group.location.locationType === "rack",
-            ),
-          );
+      const phaseLocations = tierLocations.filter((location) =>
+        !location.isDeep &&
+        location.groups.some((group) =>
+          phase === "staging"
+            ? group.location.locationType === "staging"
+            : group.location.locationType === "rack",
+        ),
+      );
       const relevantPhaseLocations = phaseLocations.filter((location) =>
         remainingDemand.some((item) => location.stocks.has(item.productNo))
       );
