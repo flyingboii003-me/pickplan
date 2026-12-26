@@ -42,6 +42,7 @@ export function mapWmsInventory(
     zoneNo: readOptionalCell(row, lookup, "Zone No"),
     productionDate: readOptionalCell(row, lookup, "Production Date"),
     expiryDate: readOptionalCell(row, lookup, "Expiry Date"),
+    skuUnitQty: readOptionalNumber(row, lookup, "SKU Unit Qty"),
   }));
 }
 
