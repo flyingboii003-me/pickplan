@@ -1204,13 +1204,24 @@ export function solveExactPicking(
       );
     }
   }
+  const selectedRackStockByProduct = new Map<string, number>();
+  for (const location of selectedLocations) {
+    if (location.isDeep) continue;
+    for (const group of location.groups) {
+      if (group.location.locationType !== "rack") continue;
+      selectedRackStockByProduct.set(
+        group.productNo,
+        (selectedRackStockByProduct.get(group.productNo) ?? 0) + group.availableQty,
+      );
+    }
+  }
   const remainingFrontStockByProduct = new Map(
     demand.map((item) => [
       item.productNo,
       Math.max(
         0,
         (rackAvailableByProductForDeep.get(item.productNo) ?? 0) -
-          (rackAllocatedByProduct.get(item.productNo) ?? 0),
+          (selectedRackStockByProduct.get(item.productNo) ?? 0),
       ),
     ]),
   );
