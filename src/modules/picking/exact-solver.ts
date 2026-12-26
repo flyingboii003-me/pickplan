@@ -441,7 +441,7 @@ function findMinimumCoveringLocationsSingleSku(
 
   profile.visitedNodes += 1;
   if (candidates.length === 0) {
-    profile.searchMs = performance.now() - startedAt;
+    profile.searchMs += performance.now() - startedAt;
     return [];
   }
 
@@ -454,7 +454,7 @@ function findMinimumCoveringLocationsSingleSku(
   }
 
   if (cumulativeQty < targetQty) {
-    profile.searchMs = performance.now() - startedAt;
+    profile.searchMs += performance.now() - startedAt;
     return candidates;
   }
 
@@ -484,7 +484,7 @@ function findMinimumCoveringLocationsSingleSku(
   }
 
   if (selectedLevel === null) {
-    profile.searchMs = performance.now() - startedAt;
+    profile.searchMs += performance.now() - startedAt;
     return candidates.slice(0, minimumLocationCount);
   }
 
@@ -551,13 +551,13 @@ function findMinimumCoveringLocationsSingleSku(
   }
 
   if (selectedPosition === null || bestForcedLocations.length === 0) {
-    profile.searchMs = performance.now() - startedAt;
+    profile.searchMs += performance.now() - startedAt;
     return candidates.slice(0, minimumLocationCount);
   }
 
   const selectedSet = new Set(bestForcedLocations);
   profile.feasibleSolutions += 1;
-  profile.searchMs = performance.now() - startedAt;
+  profile.searchMs += performance.now() - startedAt;
   return locations.filter((location) => selectedSet.has(location));
 }
 
