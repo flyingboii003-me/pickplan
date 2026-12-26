@@ -523,7 +523,7 @@ test("loose Staging remainder is blocked while any relevant rack stock remains",
 });
 
 test("single-SKU tie-break search respects its budget and keeps a complete result", () => {
-  const stockGroups: EligibleStockGroup[] = Array.from({ length: 1000 }, (_, index) =>
+  const stockGroups: EligibleStockGroup[] = Array.from({ length: 3000 }, (_, index) =>
     stock(
       "SKU-A",
       `NK-${String(index + 1).padStart(4, "0")}-01`,
@@ -539,7 +539,7 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
     {
       mainPairIndex: 1,
       stockGroups,
-      demand: [demand("SKU-A", 500)],
+      demand: [demand("SKU-A", 1500)],
     },
     undefined,
     (nextProfile) => {
@@ -548,8 +548,8 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
   );
 
   assert.equal(result.isComplete, true);
-  assert.equal(result.allocatedQty, 500);
-  assert.equal(result.locationCount, 500);
+  assert.equal(result.allocatedQty, 1500);
+  assert.equal(result.locationCount, 1500);
   assert.ok(profile);
   assert.equal(profile.tiers[0].searchBudgetReached, true);
   assert.ok(profile.tiers[0].visitedNodes <= 25_000);
