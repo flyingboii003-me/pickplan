@@ -15,6 +15,7 @@ export interface WmsInventoryRow {
   zoneNo?: string;
   productionDate?: string;
   expiryDate?: string;
+  skuUnitQty?: number;
 }
 
 export interface ParsedLocation {
@@ -43,5 +44,6 @@ export interface EligibleStockGroup {
   locationNo: string;
   location: ParsedLocation;
   availableQty: number;
+  skuUnitQty?: number;
   sources: StockSourceDetail[];
 }
