@@ -409,6 +409,7 @@ function stagingStock(
   area: "A" | "B" | "C",
   position: string,
   qty: number,
+  skuUnitQty = 10,
 ): EligibleStockGroup {
   const locationNo = `STG-${area}-${position}`;
   return {
@@ -427,6 +428,7 @@ function stagingStock(
       isDeep: false,
     },
     availableQty: qty,
+    skuUnitQty,
     sources: [{ invenNo: `INV-${locationNo}`, availableQty: qty }],
   };
 }
@@ -472,3 +474,50 @@ test("Staging B aligns with NQ-NR (pair 4) and Staging C aligns with LN-KN (pair
 });
 
 
+
+
+test("Staging only contributes complete pallets before rack stock", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "NK-01-01", "NK", 4),
+    ],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "NK-01-01")?.qty, 4);
+});
+
+test("loose Staging remainder is allowed only after all relevant rack stock is consumed", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "LN-01-01", "LN", 4),
+    ],
+    demand: [demand("SKU-A", 35)],
+  });
+
+  assert.equal(result.allocatedQty, 34);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 30);
+  assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
+  assert.equal(result.demandGaps[0].shortageQty, 1);
+});
+
+test("loose Staging remainder is blocked while any relevant rack stock remains", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "LN-01-01", "LN", 20),
+    ],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
+});
