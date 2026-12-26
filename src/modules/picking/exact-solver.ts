@@ -438,8 +438,8 @@ function findMinimumCoveringLocationsSingleSku(
       left.locationNo.localeCompare(right.locationNo),
     );
 
-  profile.visitedNodes += 1;
   const initialVisitedNodes = profile.visitedNodes;
+  profile.visitedNodes += 1;
   let minimumLocationCount = 0;
   let cumulativeQty = 0;
   const budgetExceeded = () =>
