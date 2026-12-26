@@ -636,16 +636,20 @@ function findMinimumCoveringLocations(
   let improvedGreedyLocations = [...greedyLocations];
   if (greedyComplete) {
     // Local improvement: remove any location that is not required to cover demand.
+    const improvedGreedyStock = new Map(greedyStock);
     for (let index = improvedGreedyLocations.length - 1; index >= 0; index -= 1) {
-      const candidate = improvedGreedyLocations.filter((_, candidateIndex) => candidateIndex !== index);
-      const candidateStock = new Map<string, number>();
-      for (const location of candidate) {
-        for (const [productNo, qty] of location.stocks) {
-          candidateStock.set(productNo, (candidateStock.get(productNo) ?? 0) + qty);
-        }
-      }
-      if (demand.every((item) => (candidateStock.get(item.productNo) ?? 0) >= item.totalQty)) {
-        improvedGreedyLocations = candidate;
+      const location = improvedGreedyLocations[index];
+      const canRemove = demand.every((item) =>
+        (improvedGreedyStock.get(item.productNo) ?? 0) -
+          (location.stocks.get(item.productNo) ?? 0) >= item.totalQty
+      );
+      if (!canRemove) continue;
+
+      improvedGreedyLocations.splice(index, 1);
+      for (const [productNo, qty] of location.stocks) {
+        const remainingQty = (improvedGreedyStock.get(productNo) ?? 0) - qty;
+        if (remainingQty > 0) improvedGreedyStock.set(productNo, remainingQty);
+        else improvedGreedyStock.delete(productNo);
       }
     }
   }
