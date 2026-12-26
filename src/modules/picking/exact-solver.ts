@@ -1163,6 +1163,7 @@ export function solveExactPicking(
       selectedLocations.push(
         ...findMinimumCoveringLocations(looseCandidates, fallbackDemand, fallbackProfile, onProgress),
       );
+      tierProfiles.push(fallbackProfile);
       for (const item of fallbackDemand) {
         const allocated = Math.min(
           item.totalQty,
