@@ -1141,7 +1141,7 @@ export function solveExactPicking(
           const upp = relevantPhaseLocations
             .flatMap((location) => location.groups)
             .find((group) => group.productNo === item.productNo)?.skuUnitQty;
-          const targetQty = canTakeLoose
+          const targetQty = canTakeLoose || availableQty < item.totalQty
             ? Math.min(item.totalQty, availableQty)
             : Number.isInteger(upp) && (upp ?? 0) > 0
               ? Math.min(
