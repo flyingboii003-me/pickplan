@@ -895,10 +895,13 @@ export function solveExactPicking(
       if (tierTargets.length === 0) continue;
 
       tierProfile.candidateLocations += phaseLocations.length;
-      for (let index = 0; index < remainingDemand.length; index += 1) {
-        const productNo = remainingDemand[index].productNo;
-        tierProfile.candidateLocationsPerSku[index] += phaseLocations.reduce(
-          (count, location) => count + (location.stocks.has(productNo) ? 1 : 0),
+      for (const item of remainingDemand) {
+        const profileIndex = demand.findIndex(
+          (demandItem) => demandItem.productNo === item.productNo,
+        );
+        if (profileIndex < 0) continue;
+        tierProfile.candidateLocationsPerSku[profileIndex] += phaseLocations.reduce(
+          (count, location) => count + (location.stocks.has(item.productNo) ? 1 : 0),
           0,
         );
       }
