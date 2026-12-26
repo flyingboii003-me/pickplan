@@ -309,10 +309,20 @@ function buildResult(
   const orderedGroups = evaluation.locations
     .flatMap((location) => location.groups.map((group) => ({ location, group })))
     .sort((left, right) => {
-      const leftLoose = left.location.isDeep &&
-        left.location.looseAllowedProducts.has(left.group.productNo) ? 1 : 0;
-      const rightLoose = right.location.isDeep &&
-        right.location.looseAllowedProducts.has(right.group.productNo) ? 1 : 0;
+      const leftLoose = (
+        (left.location.isDeep &&
+          left.location.looseAllowedProducts.has(left.group.productNo)) ||
+        (left.group.location.locationType === "staging" &&
+          Number.isInteger(left.group.skuUnitQty) &&
+          left.group.availableQty < (left.group.skuUnitQty ?? 0))
+      ) ? 1 : 0;
+      const rightLoose = (
+        (right.location.isDeep &&
+          right.location.looseAllowedProducts.has(right.group.productNo)) ||
+        (right.group.location.locationType === "staging" &&
+          Number.isInteger(right.group.skuUnitQty) &&
+          right.group.availableQty < (right.group.skuUnitQty ?? 0))
+      ) ? 1 : 0;
       return leftLoose - rightLoose;
     });
 
