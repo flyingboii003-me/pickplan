@@ -95,6 +95,68 @@ test("partial plan reports shortage and keeps shipment traceability", () => {
   assert.equal(result.allocations[0].sources[0].availableQty, 6);
 });
 
+test("Deep stock is ignored when SKU Unit Qty is missing or invalid", () => {
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 32);
+  deep.location.isDeep = true;
+
+  const missingUpp = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep],
+    demand: [demand("SKU-A", 16)],
+  });
+  assert.equal(missingUpp.allocatedQty, 0);
+
+  const invalidUpp = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [{ ...deep, skuUnitQty: 0 }],
+    demand: [demand("SKU-A", 16)],
+  });
+  assert.equal(invalidUpp.allocatedQty, 0);
+});
+
+test("front locations are consumed before Deep locations", () => {
+  const front = stock("SKU-A", "NL-01-01", "NL", 8);
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 32);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep, front],
+    demand: [demand("SKU-A", 8)],
+  });
+  assert.deepEqual(result.selectedLocations, ["NL-01-01"]);
+});
+
+test("Deep stock is limited to full-pallet multiples when front stock exists nearby", () => {
+  const front = stock("SKU-A", "NL-02-01", "NL", 4);
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [front, deep],
+    demand: [demand("SKU-A", 40)],
+  });
+  assert.equal(result.allocatedQty, 36);
+  assert.equal(result.allocations.find((item) => item.locationNo.endsWith("D"))?.qty, 32);
+});
+
+test("Deep loose remainder is allowed when no front stock exists in nearby zone pairs", () => {
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep],
+    demand: [demand("SKU-A", 40)],
+  });
+  assert.equal(result.allocatedQty, 40);
+  assert.equal(result.allocations[0].qty, 40);
+});
+
 test("DN is included in the ninth main cluster", () => {
   const result = solveExactPicking({
     mainPairIndex: 9,
