@@ -71,7 +71,7 @@ export function DataImportPanel<T>({
   function handleDownloadTemplate() {
     if (!downloadTemplateColumns) return;
 
-    const worksheet = XLSX.utils.aoa_to_sheet([downloadTemplateColumns]);
+    const worksheet = XLSX.utils.aoa_to_sheet([[...downloadTemplateColumns]]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Plan Outbound");
     XLSX.writeFile(workbook, "template-plan-outbound.xlsx");
