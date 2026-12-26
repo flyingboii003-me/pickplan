@@ -559,3 +559,30 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
   assert.equal(profile.tiers[0].searchBudgetReached, true);
   assert.ok(profile.tiers[0].visitedNodes <= 25_000);
 });
+
+test("UPP loose remainder is reassigned to the lowest available rack level", () => {
+  const levelFour = { ...stock("SKU-A", "NO-29-4", "NO", 30, 4, 29), skuUnitQty: 30 };
+  const levelTwo = { ...stock("SKU-A", "NO-30-2", "NO", 30, 2, 30), skuUnitQty: 30 };
+  const levelOne = { ...stock("SKU-A", "NO-31-1", "NO", 4, 1, 31), skuUnitQty: 30 };
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [levelFour, levelTwo, levelOne],
+    demand: [demand("SKU-A", 64)],
+  });
+
+  assert.equal(result.allocatedQty, 64);
+  assert.equal(result.isComplete, true);
+  assert.deepEqual(
+    result.allocations.map((allocation) => [allocation.locationNo, allocation.qty]),
+    [["NO-30-2", 30], ["NO-29-4", 30], ["NO-31-1", 4]],
+  );
+  assert.equal(
+    result.allocations.reduce(
+      (sum, allocation) => sum + allocation.sources.reduce((sourceSum, source) => sourceSum + source.availableQty, 0),
+      0,
+    ),
+    64,
+  );
+});
+
