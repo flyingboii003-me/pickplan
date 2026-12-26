@@ -46,7 +46,15 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
     totalEligibleQty += row.availableQty;
 
     const productNo = row.productNo.trim();
-    const key = `${productNo}::${parsedLocation.zone}-${parsedLocation.rackingPosition}-${parsedLocation.level}`;
+    const locationKey =
+      parsedLocation.locationType === "staging"
+        ? `STG-${parsedLocation.stagingArea}-${parsedLocation.stagingPosition}`
+        : [
+            parsedLocation.zone,
+            parsedLocation.rackingPosition,
+            parsedLocation.level,
+          ].join("-");
+    const key = productNo + "::" + locationKey + (parsedLocation.isDeep ? "D" : "");
 
     const sourceDetail: StockSourceDetail = {
       invenNo: row.invenNo,
@@ -56,10 +64,15 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
       remark: row.remark,
     };
 
+    const validSkuUnitQty =
+      Number.isInteger(row.skuUnitQty) && (row.skuUnitQty ?? 0) > 0
+        ? row.skuUnitQty
+        : undefined;
     const existing = groupMap.get(key);
     if (existing) {
       existing.availableQty += row.availableQty;
       existing.sources.push(sourceDetail);
+      if (existing.skuUnitQty !== validSkuUnitQty) existing.skuUnitQty = undefined;
     } else {
       groupMap.set(key, {
         productNo,
@@ -67,6 +80,7 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
         locationNo: parsedLocation.raw,
         location: parsedLocation,
         availableQty: row.availableQty,
+        skuUnitQty: validSkuUnitQty,
         sources: [sourceDetail],
       });
     }

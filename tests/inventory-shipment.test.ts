@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildEligibleStockGroups } from "../src/modules/inventory/index";
+import { parseLocationNo } from "../src/modules/validation/index";
 import {
   aggregateShipmentDemand,
   groupOutboundShipments,
@@ -56,6 +57,55 @@ test("filter kelayakan hanya menerima Product State Normal, Grade (200) Finished
   assert.equal(result.totalEligibleQty, 12);
   // Available Qty digunakan langsung tanpa mengurangi PI Plan Qty lagi
   assert.equal(result.eligibleGroups[0].availableQty, 12);
+});
+
+test("parser mengenali front dan deep hanya pada zona double-deep yang ditentukan", () => {
+  const front = parseLocationNo("IN-05-4");
+  const deep = parseLocationNo("IN-05-4D");
+  const standard = parseLocationNo("NK-05-4");
+
+  assert.equal(front?.isDoubleDeep, true);
+  assert.equal(front?.isDeep, false);
+  assert.equal(deep?.isDoubleDeep, true);
+  assert.equal(deep?.isDeep, true);
+  assert.equal(standard?.isDoubleDeep, false);
+  assert.equal(standard?.isDeep, false);
+
+  for (const zone of ["NL", "NM", "NP", "NQ", "NT", "IN", "JN"]) {
+    assert.equal(parseLocationNo(`${zone}-01-1D`)?.isDeep, true);
+  }
+
+  assert.equal(parseLocationNo("KN-01-5D")?.isDeep, true);
+  assert.equal(parseLocationNo("KN-01-4D"), null);
+  assert.equal(parseLocationNo("NK-01-1D"), null);
+});
+
+test("stok front dan deep pada posisi double-deep yang sama tetap menjadi grup lokasi terpisah", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "IN-05-4",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 20,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "IN-05-4D",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 8,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleGroups.length, 2);
+  assert.equal(result.eligibleGroups[0].location.isDeep, false);
+  assert.equal(result.eligibleGroups[0].availableQty, 20);
+  assert.equal(result.eligibleGroups[1].location.isDeep, true);
+  assert.equal(result.eligibleGroups[1].availableQty, 8);
 });
 
 test("agregasi stok menggabungkan Product No dan Location No yang sama serta menjaga ketertelusuran sumber", () => {
@@ -158,4 +208,75 @@ test("pengelompokan shipment, validasi multi-shipment Customer No, dan agregasi 
     { contactOrderNo: "CO-001", productNo: "SKU-001", qty: 10 },
     { contactOrderNo: "CO-002", productNo: "SKU-001", qty: 12 },
   ]);
+});
+
+
+test("parser mengenali lokasi staging berdasarkan area dan nomor urut", () => {
+  const stagingA = parseLocationNo("STG-A-001");
+  const stagingB = parseLocationNo("STG-B-001");
+  const stagingC = parseLocationNo("STG-C-001");
+
+  assert.equal(stagingA?.locationType, "staging");
+  assert.equal(stagingA?.stagingArea, "A");
+  assert.equal(stagingA?.stagingPosition, "001");
+  assert.equal(stagingB?.stagingArea, "B");
+  assert.equal(stagingB?.stagingPosition, "001");
+  assert.equal(stagingC?.stagingArea, "C");
+  assert.equal(stagingC?.stagingPosition, "001");
+  assert.equal(stagingA?.rackingPosition, null);
+  assert.equal(stagingA?.level, null);
+  assert.equal(parseLocationNo("STG-D-001"), null);
+  assert.equal(parseLocationNo("STG-A"), null);
+  assert.equal(parseLocationNo("STG-A-"), null);
+  assert.equal(parseLocationNo("STG A"), null);
+  assert.equal(parseLocationNo("NK-01-1")?.locationType, "rack");
+});
+
+test("stok pada setiap nomor lokasi staging dikelompokkan terpisah", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "STG-A-001",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 5,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "STG-A-002",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 7,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "STG-B-001",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 9,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "stg-a-001",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      availableQty: 3,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleGroups.length, 3);
+  assert.deepEqual(
+    result.eligibleGroups.map((group) => [group.locationNo.toUpperCase(), group.availableQty]),
+    [
+      ["STG-A-001", 8],
+      ["STG-A-002", 7],
+      ["STG-B-001", 9],
+    ],
+  );
+  assert.equal(result.invalidLocationRowCount, 0);
 });

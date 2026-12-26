@@ -15,13 +15,19 @@ export interface WmsInventoryRow {
   zoneNo?: string;
   productionDate?: string;
   expiryDate?: string;
+  skuUnitQty?: number;
 }
 
 export interface ParsedLocation {
   raw: string;
+  locationType: "rack" | "staging";
   zone: string;
-  rackingPosition: number;
-  level: number;
+  rackingPosition: number | null;
+  level: number | null;
+  stagingArea?: "A" | "B" | "C";
+  stagingPosition: string | null;
+  isDoubleDeep: boolean;
+  isDeep: boolean;
 }
 
 export interface StockSourceDetail {
@@ -38,5 +44,6 @@ export interface EligibleStockGroup {
   locationNo: string;
   location: ParsedLocation;
   availableQty: number;
+  skuUnitQty?: number;
   sources: StockSourceDetail[];
 }

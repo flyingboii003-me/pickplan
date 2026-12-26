@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { ClipboardPaste, Download, Trash2, Upload } from "lucide-react";
+import * as XLSX from "xlsx";
 import {
   Badge,
   Button,
@@ -27,6 +28,7 @@ interface DataImportPanelProps<T> {
   requiredColumns: readonly string[];
   previewColumns: readonly PreviewColumn<T>[];
   pastePlaceholder: string;
+  downloadTemplateColumns?: readonly string[];
   initialRows?: IndexedImportRow<T>[];
   initialValidation?: DatasetValidationResult | null;
   importFromBuffer: (buffer: ArrayBuffer) => TabularImportResult<T>;
@@ -42,6 +44,7 @@ export function DataImportPanel<T>({
   requiredColumns,
   previewColumns,
   pastePlaceholder,
+  downloadTemplateColumns,
   initialRows = [],
   initialValidation = null,
   importFromBuffer,
@@ -63,6 +66,15 @@ export function DataImportPanel<T>({
     setValidation(nextValidation);
     setReadError(null);
     onDataChange(result.rows, nextValidation);
+  }
+
+  function handleDownloadTemplate() {
+    if (!downloadTemplateColumns) return;
+
+    const worksheet = XLSX.utils.aoa_to_sheet([[...downloadTemplateColumns]]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Plan Outbound");
+    XLSX.writeFile(workbook, "template-plan-outbound.xlsx");
   }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -143,12 +155,20 @@ export function DataImportPanel<T>({
             </button>
           </div>
 
-          {(validation || pastedText || fileName) && (
-            <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
-              <Trash2 className="h-3.5 w-3.5" />
-              Reset
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {downloadTemplateColumns && (
+              <Button type="button" variant="outline" size="sm" onClick={handleDownloadTemplate}>
+                <Download className="h-3.5 w-3.5" />
+                Unduh Template
+              </Button>
+            )}
+            {(validation || pastedText || fileName) && (
+              <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
+                <Trash2 className="h-3.5 w-3.5" />
+                Reset
+              </Button>
+            )}
+          </div>
         </div>
 
         {mode === "file" ? (

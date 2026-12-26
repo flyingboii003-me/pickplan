@@ -1,0 +1,523 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { EligibleStockGroup } from "../src/types";
+import { solveExactPicking, solveGlobalExactPicking } from "../src/modules/picking/exact-solver";
+import type { AggregatedSkuDemand } from "../src/modules/shipment/shipment-planner";
+
+function stock(
+  productNo: string,
+  locationNo: string,
+  zone: string,
+  qty: number,
+  level = 1,
+  rackingPosition = 1,
+): EligibleStockGroup {
+  return {
+    productNo,
+    productName: productNo,
+    locationNo,
+    location: {
+      raw: locationNo,
+      locationType: "rack",
+      zone,
+      rackingPosition,
+      level,
+      stagingPosition: null,
+      isDoubleDeep: false,
+      isDeep: false,
+    },
+    availableQty: qty,
+    sources: [{ invenNo: "INV-1", availableQty: qty }],
+  };
+}
+
+function demand(productNo: string, qty: number): AggregatedSkuDemand {
+  return {
+    productNo,
+    totalQty: qty,
+    byShipment: [{ contactOrderNo: "CO-1", productNo, qty }],
+  };
+}
+
+test("exact solver chooses the minimum locations for full demand", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups: [
+      stock("SKU-A", "NM-01-01", "NM", 4),
+      stock("SKU-A", "NO-02-01", "NO", 6),
+      stock("SKU-B", "NN-03-01", "NN", 5),
+      stock("SKU-B", "NQ-04-01", "NQ", 5),
+    ],
+    demand: [demand("SKU-A", 10), demand("SKU-B", 5)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 3);
+  assert.equal(result.allocatedQty, 15);
+  assert.equal(result.demandGaps.every((gap) => gap.shortageQty === 0), true);
+});
+
+test("main cluster stock is used before both equally-near outside clusters", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 5,
+    stockGroups: [
+      stock("SKU-A", "NS-01-01", "NS", 4),
+      stock("SKU-A", "NO-02-01", "NO", 3, 1, 2),
+      stock("SKU-A", "JN-03-01", "JN", 3, 1, 3),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 3);
+  assert.deepEqual(
+    result.allocations.map((item) => item.location.zone),
+    ["NS", "NO", "JN"],
+  );
+});
+
+test("partial plan reports shortage and keeps shipment traceability", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stock("SKU-A", "NK-01-01", "NK", 6)],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.isComplete, false);
+  assert.equal(result.allocatedQty, 6);
+  assert.deepEqual(result.demandGaps, [{
+    productNo: "SKU-A",
+    requiredQty: 10,
+    allocatedQty: 6,
+    shortageQty: 4,
+  }]);
+  assert.equal(result.allocations[0].contactOrderNo, "CO-1");
+  assert.equal(result.allocations[0].sources[0].availableQty, 6);
+});
+
+test("Deep stock is ignored when SKU Unit Qty is missing or invalid", () => {
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 32);
+  deep.location.isDeep = true;
+
+  const missingUpp = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep],
+    demand: [demand("SKU-A", 16)],
+  });
+  assert.equal(missingUpp.allocatedQty, 0);
+
+  const invalidUpp = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [{ ...deep, skuUnitQty: 0 }],
+    demand: [demand("SKU-A", 16)],
+  });
+  assert.equal(invalidUpp.allocatedQty, 0);
+});
+
+test("front locations are consumed before Deep locations", () => {
+  const front = stock("SKU-A", "NL-01-01", "NL", 8);
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 32);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep, front],
+    demand: [demand("SKU-A", 8)],
+  });
+  assert.deepEqual(result.selectedLocations, ["NL-01-01"]);
+});
+
+test("Deep loose remainder is allowed after nearby front stock is exhausted", () => {
+  const front = stock("SKU-A", "NL-02-01", "NL", 4);
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [front, deep],
+    demand: [demand("SKU-A", 40)],
+  });
+  assert.equal(result.allocatedQty, 40);
+  assert.equal(result.allocations.find((item) => item.locationNo.endsWith("D"))?.qty, 36);
+});
+
+test("Deep loose remainder is allowed when no front stock exists in nearby zone pairs", () => {
+  const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [deep],
+    demand: [demand("SKU-A", 40)],
+  });
+  assert.equal(result.allocatedQty, 40);
+  assert.equal(result.allocations[0].qty, 40);
+});
+
+test("DN is included in the ninth main cluster", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 9,
+    stockGroups: [stock("SKU-A", "DN-01-01", "DN", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.ok(result.clusterZones.includes("DN"));
+});
+
+test("three required SKUs in the main cluster stop stock search expansion", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stock("SKU-A", "NK-01-01", "NK", 5),
+      stock("SKU-B", "NL-01-01", "NL", 5),
+      stock("SKU-C", "NM-01-01", "NM", 5),
+      stock("SKU-D", "NO-01-01", "NO", 5),
+    ],
+    demand: [
+      demand("SKU-A", 5),
+      demand("SKU-B", 5),
+      demand("SKU-C", 5),
+      demand("SKU-D", 5),
+    ],
+  });
+
+  assert.equal(result.allocatedQty, 15);
+  assert.equal(result.isComplete, false);
+  assert.equal(result.demandGaps.find((gap) => gap.productNo === "SKU-D")?.shortageQty, 5);
+  assert.equal(result.selectedLocations.includes("NO-01-01"), false);
+});
+
+test("main cluster stock prevents unnecessary use of farther locations", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 5,
+    stockGroups: [
+      stock("SKU-A", "NS-01-01", "NS", 10),
+      stock("SKU-A", "NO-02-01", "NO", 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.deepEqual(result.selectedLocations, ["NS-01-01"]);
+});
+
+test("source quantities are not duplicated across multiple shipments", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [{
+      ...stock("SKU-A", "NK-01-01", "NK", 10),
+      sources: [
+        { invenNo: "INV-1", availableQty: 6 },
+        { invenNo: "INV-2", availableQty: 4 },
+      ],
+    }],
+    demand: [{
+      productNo: "SKU-A",
+      totalQty: 10,
+      byShipment: [
+        { contactOrderNo: "CO-1", productNo: "SKU-A", qty: 4 },
+        { contactOrderNo: "CO-2", productNo: "SKU-A", qty: 6 },
+      ],
+    }],
+  });
+
+  assert.equal(result.allocatedQty, 10);
+  assert.equal(
+    result.allocations.reduce(
+      (sum, allocation) => sum + allocation.sources.reduce((sourceSum, source) => sourceSum + source.availableQty, 0),
+      0,
+    ),
+    10,
+  );
+});
+
+test("exact solver excludes locations that only contain unrequested SKUs", () => {
+  const stockGroups: EligibleStockGroup[] = [];
+
+  for (let index = 1; index <= 3000; index += 1) {
+    stockGroups.push(
+      stock(
+        "SKU-OTHER",
+        `NK-OTHER-${String(index).padStart(4, "0")}`,
+        "NK",
+        1,
+        1,
+        index,
+      ),
+    );
+  }
+
+  const requiredDemand = Array.from({ length: 8 }, (_, index) => {
+    const productNo = `SKU-REQ-${index + 1}`;
+    stockGroups.push(
+      stock(productNo, `NK-REQ-${index + 1}`, "NK", 5, 1, index + 1),
+    );
+    return demand(productNo, 5);
+  });
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups,
+    demand: requiredDemand,
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 8);
+  assert.equal(result.selectedLocations.some((location) => location.includes("OTHER")), false);
+});
+
+test("single-SKU solver finds the minimum location count without combinatorial branching", () => {
+  const stockGroups: EligibleStockGroup[] = Array.from({ length: 50 }, (_, index) =>
+    stock(
+      "SKU-A",
+      `NM-${String(index + 1).padStart(2, "0")}-01`,
+      "NM",
+      index < 30 ? 30 : 10,
+      1,
+      index + 1,
+    ),
+  );
+
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups,
+    demand: [demand("SKU-A", 724)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 724);
+  assert.equal(result.locationCount, 25);
+  const tierProfile = result && solveGlobalExactPicking({
+    stockGroups,
+    demand: [demand("SKU-A", 724)],
+  }).profiling.pairProfiles.find((pair) => pair.mainPairIndex === 2)?.tiers[0];
+  assert.ok(tierProfile);
+  assert.ok(tierProfile.visitedNodes < 2000);
+});
+
+test("single-SKU optimization preserves minimum-level and minimum-position tie-breaks", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 2,
+    stockGroups: [
+      stock("SKU-A", "NM-01-01", "NM", 6, 2, 1),
+      stock("SKU-A", "NM-02-01", "NM", 4, 1, 5),
+      stock("SKU-A", "NM-03-01", "NM", 6, 1, 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.locationCount, 2);
+  assert.deepEqual(result.selectedLocations, ["NM-03-01", "NM-01-01"]);
+});
+
+test("multi-SKU lower bound uses cumulative best stock quantities", () => {
+  const stockGroups = [
+    stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+    stock("SKU-B", "NK-01-01", "NK", 1, 1, 1),
+    stock("SKU-A", "NK-02-01", "NK", 1, 1, 2),
+    stock("SKU-A", "NK-03-01", "NK", 1, 1, 3),
+  ];
+
+  const result = solveGlobalExactPicking({
+    stockGroups,
+    demand: [demand("SKU-A", 12), demand("SKU-B", 1)],
+  });
+
+  assert.equal(result.recommendation.isComplete, true);
+  assert.equal(result.recommendation.locationCount, 3);
+  assert.deepEqual(
+    result.recommendation.selectedLocations,
+    ["NK-01-01", "NK-02-01", "NK-03-01"],
+  );
+
+  const pairOneTier = result.profiling.pairProfiles
+    .find((pair) => pair.mainPairIndex === 1)
+    ?.tiers.find((tier) => tier.tier === 0);
+  assert.ok(pairOneTier);
+  assert.equal(pairOneTier.visitedNodes, 1);
+  assert.ok(pairOneTier.tieBreakPruned > 0);
+});
+
+test("global solver evaluates all nine main clusters", () => {
+  const result = solveGlobalExactPicking({
+    stockGroups: [stock("SKU-A", "NK-01-01", "NK", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(result.alternatives.length, 9);
+  assert.equal(result.recommendation.mainPairIndex, 1);
+  assert.equal(result.recommendation.isComplete, true);
+  assert.equal(result.profiling.pairProfiles.length, 9);
+  assert.ok(result.profiling.totalMs >= 0);
+  assert.ok(result.profiling.pairProfiles.every((pair) =>
+    pair.tiers.every((tier) =>
+      tier.visitedNodes >= 0 &&
+      tier.maxDepth >= 0 &&
+      tier.feasibleSolutions >= 0 &&
+      tier.candidateLocationsPerSku.every((count) => count >= 0),
+    ),
+  ));
+});
+
+test("DN is available in the cluster centered at pair eight", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 8,
+    stockGroups: [stock("SKU-A", "DN-01-01", "DN", 5)],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.ok(result.clusterZones.includes("DN"));
+  assert.equal(result.isComplete, true);
+});
+
+
+test("branch-and-bound keeps the exact minimum with many candidate locations", () => {
+  const stockGroups: EligibleStockGroup[] = [
+    stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+    stock("SKU-B", "NK-02-01", "NK", 10, 1, 2),
+  ];
+
+  for (let index = 3; index <= 52; index += 1) {
+    stockGroups.push(
+      stock(
+        index % 2 === 0 ? "SKU-A" : "SKU-B",
+        `NK-${String(index).padStart(2, "0")}-01`,
+        "NK",
+        1,
+        1,
+        index,
+      ),
+    );
+  }
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups,
+    demand: [demand("SKU-A", 10), demand("SKU-B", 10)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.locationCount, 2);
+  assert.deepEqual(result.selectedLocations, ["NK-01-01", "NK-02-01"]);
+});
+
+function stagingStock(
+  productNo: string,
+  area: "A" | "B" | "C",
+  position: string,
+  qty: number,
+  skuUnitQty = 10,
+): EligibleStockGroup {
+  const locationNo = `STG-${area}-${position}`;
+  return {
+    productNo,
+    productName: productNo,
+    locationNo,
+    location: {
+      raw: locationNo,
+      locationType: "staging",
+      zone: "STG",
+      rackingPosition: null,
+      level: null,
+      stagingArea: area,
+      stagingPosition: position,
+      isDoubleDeep: false,
+      isDeep: false,
+    },
+    availableQty: qty,
+    skuUnitQty,
+    sources: [{ invenNo: `INV-${locationNo}`, availableQty: qty }],
+  };
+}
+
+test("global solver prioritizes Staging A as closest to Staging Outbound", () => {
+  const result = solveGlobalExactPicking({
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 10),
+      stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+      stock("SKU-A", "NS-01-01", "NS", 10, 1, 1),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(result.recommendation.mainPairIndex, 1);
+  assert.equal(result.recommendation.isComplete, true);
+  assert.deepEqual(result.recommendation.selectedLocations, ["STG-A-01"]);
+});
+
+test("Staging B aligns with NQ-NR (pair 4) and Staging C aligns with LN-KN (pair 6)", () => {
+  const resultB = solveGlobalExactPicking({
+    stockGroups: [
+      stagingStock("SKU-A", "B", "01", 10),
+      stagingStock("SKU-A", "C", "01", 10),
+    ],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(resultB.recommendation.isComplete, true);
+  assert.deepEqual(resultB.recommendation.selectedLocations, ["STG-B-01"]);
+  // Staging B berada di cluster pair 3, 4, 5; jarak terdekat ke outbound ada di pair 3.
+  assert.equal(resultB.recommendation.mainPairIndex, 3);
+
+  const resultC = solveGlobalExactPicking({
+    stockGroups: [stagingStock("SKU-A", "C", "02", 10)],
+    demand: [demand("SKU-A", 10)],
+  });
+
+  assert.equal(resultC.recommendation.isComplete, true);
+  assert.deepEqual(resultC.recommendation.selectedLocations, ["STG-C-02"]);
+  // Staging C (pair 6) tercakup di cluster pair 5, 6, 7; pair 5 terdekat ke outbound.
+  assert.equal(resultC.recommendation.mainPairIndex, 5);
+});
+
+
+
+
+test("Staging only contributes complete pallets before rack stock", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "NK-01-01", "NK", 4),
+    ],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "NK-01-01")?.qty, 4);
+});
+
+test("loose Staging remainder is allowed only after all relevant rack stock is consumed", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "LN-01-01", "LN", 4),
+    ],
+    demand: [demand("SKU-A", 35)],
+  });
+
+  assert.equal(result.allocatedQty, 34);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 30);
+  assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
+  assert.equal(result.demandGaps[0].shortageQty, 1);
+});
+
+test("loose Staging remainder is blocked while any relevant rack stock remains", () => {
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      stagingStock("SKU-A", "A", "01", 30, 16),
+      stock("SKU-A", "LN-01-01", "LN", 20),
+    ],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
+});

@@ -19,6 +19,8 @@ import type { PlanOutboundRow, ShipmentMode, ShipmentSummary, WmsInventoryRow } 
 
 interface PickplanContextValue {
   wmsRows: IndexedImportRow<WmsInventoryRow>[];
+  stockSearchQuery: string;
+  setStockSearchQuery: (query: string) => void;
   wmsValidation: DatasetValidationResult | null;
   outboundRows: IndexedImportRow<PlanOutboundRow>[];
   outboundValidation: DatasetValidationResult | null;
@@ -47,6 +49,7 @@ const PickplanContext = createContext<PickplanContextValue | null>(null);
 
 export function PickplanProvider({ children }: { children: React.ReactNode }) {
   const [wmsRows, setWmsRows] = useState<IndexedImportRow<WmsInventoryRow>[]>([]);
+  const [stockSearchQuery, setStockSearchQuery] = useState("");
   const [wmsValidation, setWmsValidation] = useState<DatasetValidationResult | null>(null);
   const [outboundRows, setOutboundRows] = useState<IndexedImportRow<PlanOutboundRow>[]>([]);
   const [outboundValidation, setOutboundValidation] =
@@ -144,6 +147,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     <PickplanContext.Provider
       value={{
         wmsRows,
+        stockSearchQuery,
+        setStockSearchQuery,
         wmsValidation,
         outboundRows,
         outboundValidation,

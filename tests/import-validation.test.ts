@@ -17,9 +17,13 @@ import {
 test("parseLocationNo memvalidasi format [Zone]-[Posisi Racking]-[Level]", () => {
   assert.deepEqual(parseLocationNo("dn-01-2"), {
     raw: "dn-01-2",
+    locationType: "rack",
     zone: "DN",
     rackingPosition: 1,
     level: 2,
+    stagingPosition: null,
+    isDoubleDeep: false,
+    isDeep: false,
   });
 
   assert.equal(parseLocationNo("INVALID"), null);
@@ -29,9 +33,9 @@ test("parseLocationNo memvalidasi format [Zone]-[Posisi Racking]-[Level]", () =>
 
 test("impor WMS Inventory via copy-paste TSV menjaga leading zero Product No dan detail ketertelusuran", () => {
   const tsv = [
-    "Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State\tInven No\tLot No\tPallet No",
-    "NK-01-1\t00123\tProduk A\t15\t(200) Finished Goods\tNormal\tINV-1\tLOT-1\tPAL-1",
-    "NK-01-1\t00123\tProduk A\t10\t(200) Finished Goods\tNormal\tINV-2\tLOT-2\tPAL-2",
+    "Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State\tInven No\tLot No\tPallet No\tSKU Unit Qty",
+    "NK-01-1\t00123\tProduk A\t15\t(200) Finished Goods\tNormal\tINV-1\tLOT-1\tPAL-1\t32",
+    "NK-01-1\t00123\tProduk A\t10\t(200) Finished Goods\tNormal\tINV-2\tLOT-2\tPAL-2\t32",
   ].join("\n");
 
   const imported = importWmsFromText(tsv);
@@ -40,6 +44,7 @@ test("impor WMS Inventory via copy-paste TSV menjaga leading zero Product No dan
   assert.equal(imported.rows[0].data.productNo, "00123");
   assert.equal(imported.rows[0].data.availableQty, 15);
   assert.equal(imported.rows[0].data.palletNo, "PAL-1");
+  assert.equal(imported.rows[0].data.skuUnitQty, 32);
 
   const validation = validateWmsImport(imported);
   assert.equal(validation.isValidStructure, true);

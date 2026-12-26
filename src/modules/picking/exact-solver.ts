@@ -1,0 +1,1366 @@
+import type {
+  ClusterScore,
+  EligibleStockGroup,
+  ParsedLocation,
+  PickingAllocation,
+  SkuDemandGap,
+} from "@/types";
+import type { AggregatedSkuDemand } from "@/modules/shipment/shipment-planner";
+import {
+  calculateClusterScore,
+  compareAllocationTieBreak,
+  getLocationPairIndex,
+  getZoneCluster,
+  shouldExpandZoneSearch,
+} from "./optimization-rules";
+
+export interface ExactPickingInput {
+  mainPairIndex: number;
+  stockGroups: EligibleStockGroup[];
+  demand: AggregatedSkuDemand[];
+}
+
+export interface ExactPickingResult {
+  mainPairIndex: number;
+  clusterZones: string[];
+  allocations: PickingAllocation[];
+  demandGaps: SkuDemandGap[];
+  selectedLocations: string[];
+  locationCount: number;
+  totalDemandQty: number;
+  allocatedQty: number;
+  isComplete: boolean;
+}
+
+interface LocationCandidate {
+  locationNo: string;
+  tier: number;
+  level: number;
+  rackingPosition: number;
+  isDeep: boolean;
+  looseAllowedProducts: Set<string>;
+  stocks: Map<string, number>;
+  groups: EligibleStockGroup[];
+}
+
+interface DemandItem {
+  productNo: string;
+  totalQty: number;
+  byShipment: AggregatedSkuDemand["byShipment"];
+}
+
+interface CandidateEvaluation {
+  locations: LocationCandidate[];
+  allocatedByProduct: Map<string, number>;
+  allocatedQty: number;
+  locationCount: number;
+  lowestLevel: number;
+  lowestRackingPosition: number;
+}
+
+function getLocationLevel(location: ParsedLocation): number {
+  if (location.locationType === "staging") return 0;
+  return location.level ?? Number.MAX_SAFE_INTEGER;
+}
+
+function getLocationPosition(location: ParsedLocation): number {
+  if (location.locationType === "staging") {
+    const pos = location.stagingPosition ? Number(location.stagingPosition) : NaN;
+    return Number.isFinite(pos) ? pos : Number.MAX_SAFE_INTEGER;
+  }
+  return location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+}
+
+function getLocationTier(location: ParsedLocation, mainPairIndex: number): number | null {
+  const pairIndex = getLocationPairIndex(location);
+  if (pairIndex === null) return null;
+  const firstClusterPair = Math.max(1, mainPairIndex - 1);
+  const lastClusterPair = Math.min(9, mainPairIndex + 1);
+  if (pairIndex >= firstClusterPair && pairIndex <= lastClusterPair) return 0;
+  return pairIndex < firstClusterPair
+    ? firstClusterPair - pairIndex
+    : pairIndex - lastClusterPair;
+}
+
+function buildLocationCandidates(
+  stockGroups: EligibleStockGroup[],
+  mainPairIndex: number,
+  requiredProducts: Set<string>,
+): LocationCandidate[] {
+  const byLocation = new Map<string, LocationCandidate>();
+
+  for (const group of stockGroups) {
+    if (
+      !requiredProducts.has(group.productNo) ||
+      !Number.isFinite(group.availableQty) ||
+      group.availableQty <= 0 ||
+      (group.location.isDeep &&
+        (!Number.isInteger(group.skuUnitQty) || (group.skuUnitQty ?? 0) <= 0))
+    ) continue;
+
+    let candidateGroup = group;
+    if (group.location.locationType === "staging") {
+      const upp = group.skuUnitQty;
+      if (!Number.isInteger(upp) || (upp ?? 0) <= 0) continue;
+      const fullPalletQty = Math.floor(group.availableQty / upp!) * upp!;
+      if (fullPalletQty <= 0) continue;
+      let sourceRemaining = fullPalletQty;
+      const sources = group.sources.flatMap((source) => {
+        const qty = Math.min(source.availableQty, sourceRemaining);
+        sourceRemaining -= qty;
+        return qty > 0 ? [{ ...source, availableQty: qty }] : [];
+      });
+      candidateGroup = { ...group, availableQty: fullPalletQty, sources };
+    }
+
+    const tier = getLocationTier(group.location, mainPairIndex);
+    if (tier === null) continue;
+
+    let candidate = byLocation.get(group.locationNo);
+    if (!candidate) {
+      candidate = {
+        locationNo: group.locationNo,
+        tier,
+        level: getLocationLevel(group.location),
+        rackingPosition: getLocationPosition(group.location),
+        isDeep: group.location.isDeep,
+        looseAllowedProducts: new Set(),
+        stocks: new Map(),
+        groups: [],
+      };
+      byLocation.set(group.locationNo, candidate);
+    }
+
+    candidate.stocks.set(
+      group.productNo,
+      (candidate.stocks.get(candidateGroup.productNo) ?? 0) + candidateGroup.availableQty,
+    );
+    candidate.groups.push(candidateGroup);
+  }
+
+  return [...byLocation.values()].sort((a, b) =>
+    a.tier - b.tier ||
+    a.level - b.level ||
+    a.rackingPosition - b.rackingPosition ||
+    a.locationNo.localeCompare(b.locationNo),
+  );
+}
+
+
+function limitDeepGroupQty(
+  group: EligibleStockGroup,
+  demandQty: number,
+  allStockGroups: EligibleStockGroup[],
+  consumedFrontLocations: Set<string>,
+): { group: EligibleStockGroup; allowLoose: boolean } | null {
+  const upp = group.skuUnitQty;
+  if (!Number.isInteger(upp) || (upp ?? 0) <= 0) return null;
+
+  const pairIndex = getLocationPairIndex(group.location);
+  const nearbyZones = pairIndex === null ? [] : getZoneCluster(pairIndex);
+  const hasNearbyFrontStock = allStockGroups.some((stock) =>
+    stock.productNo === group.productNo &&
+    !stock.location.isDeep &&
+    !consumedFrontLocations.has(stock.locationNo) &&
+    stock.location.locationType === "rack" &&
+    nearbyZones.includes(stock.location.zone) &&
+    Number.isFinite(stock.availableQty) &&
+    stock.availableQty > 0
+  );
+
+  const fullPalletQty = Math.min(
+    Math.floor(group.availableQty / upp!) * upp!,
+    Math.floor(demandQty / upp!) * upp!,
+  );
+  const looseQty = hasNearbyFrontStock
+    ? 0
+    : Math.min(
+        Math.max(0, group.availableQty - fullPalletQty),
+        Math.max(0, demandQty - fullPalletQty),
+      );
+  const allowedQty = fullPalletQty + looseQty;
+  if (allowedQty <= 0) return null;
+
+  let sourceRemaining = allowedQty;
+  const sources = group.sources.flatMap((source) => {
+    const qty = Math.min(source.availableQty, sourceRemaining);
+    sourceRemaining -= qty;
+    return qty > 0 ? [{ ...source, availableQty: qty }] : [];
+  });
+  return {
+    group: { ...group, availableQty: allowedQty, sources },
+    allowLoose: !hasNearbyFrontStock,
+  };
+}
+
+function buildDeepLocationCandidates(
+  locations: LocationCandidate[],
+  stockGroups: EligibleStockGroup[],
+  demand: DemandItem[],
+  consumedFrontLocations: Set<string>,
+): LocationCandidate[] {
+  const demandByProduct = new Map(demand.map((item) => [item.productNo, item.totalQty]));
+  return locations.flatMap((location) => {
+    const looseAllowedProducts = new Set<string>();
+    const groups = location.groups.flatMap((group) => {
+      const limited = limitDeepGroupQty(
+        group,
+        demandByProduct.get(group.productNo) ?? 0,
+        stockGroups,
+        consumedFrontLocations,
+      );
+      if (!limited) return [];
+      if (limited.allowLoose) looseAllowedProducts.add(group.productNo);
+      return [limited.group];
+    });
+    if (groups.length === 0) return [];
+    const stocks = new Map<string, number>();
+    for (const group of groups) {
+      stocks.set(group.productNo, (stocks.get(group.productNo) ?? 0) + group.availableQty);
+    }
+    return [{ ...location, groups, stocks, looseAllowedProducts }];
+  });
+}
+
+function evaluateLocations(
+  locations: LocationCandidate[],
+  demand: DemandItem[],
+): CandidateEvaluation {
+  const availableByProduct = new Map<string, number>();
+  for (const location of locations) {
+    for (const [productNo, qty] of location.stocks) {
+      availableByProduct.set(productNo, (availableByProduct.get(productNo) ?? 0) + qty);
+    }
+  }
+
+  const allocatedByProduct = new Map<string, number>();
+  let allocatedQty = 0;
+  for (const item of demand) {
+    const allocated = Math.min(item.totalQty, availableByProduct.get(item.productNo) ?? 0);
+    allocatedByProduct.set(item.productNo, allocated);
+    allocatedQty += allocated;
+  }
+
+  return {
+    locations,
+    allocatedByProduct,
+    allocatedQty,
+    locationCount: locations.length,
+    lowestLevel: locations.reduce((min, item) => Math.min(min, item.level), Number.MAX_SAFE_INTEGER),
+    lowestRackingPosition: locations.reduce(
+      (min, item) => Math.min(min, item.rackingPosition),
+      Number.MAX_SAFE_INTEGER,
+    ),
+  };
+}
+
+function compareEvaluations(
+  left: CandidateEvaluation,
+  right: CandidateEvaluation | null,
+  totalDemandQty: number,
+): number {
+  if (!right) return -1;
+  const leftComplete = left.allocatedQty === totalDemandQty;
+  const rightComplete = right.allocatedQty === totalDemandQty;
+  if (leftComplete !== rightComplete) return leftComplete ? -1 : 1;
+  if (left.allocatedQty !== right.allocatedQty) return right.allocatedQty - left.allocatedQty;
+  return compareAllocationTieBreak(
+    {
+      locationCount: left.locationCount,
+      lowestLevel: left.lowestLevel,
+      lowestRackingPosition: left.lowestRackingPosition,
+    },
+    {
+      locationCount: right.locationCount,
+      lowestLevel: right.lowestLevel,
+      lowestRackingPosition: right.lowestRackingPosition,
+    },
+  );
+}
+
+function splitSourceAllocation(
+  group: EligibleStockGroup,
+  qty: number,
+  sourceRemaining: number[],
+): PickingAllocation["sources"] {
+  let remaining = qty;
+  const sources: PickingAllocation["sources"] = [];
+  for (let index = 0; index < group.sources.length; index += 1) {
+    if (remaining <= 0) break;
+    const source = group.sources[index];
+    const sourceQty = Math.min(remaining, sourceRemaining[index] ?? 0);
+    if (sourceQty <= 0) continue;
+    sources.push({ ...source, availableQty: sourceQty });
+    sourceRemaining[index] -= sourceQty;
+    remaining -= sourceQty;
+  }
+  return sources;
+}
+
+function buildResult(
+  mainPairIndex: number,
+  demand: DemandItem[],
+  evaluation: CandidateEvaluation,
+): ExactPickingResult {
+  const allocations: PickingAllocation[] = [];
+  const allocatedByProduct = new Map<string, number>();
+  const sourceRemaining = new WeakMap<EligibleStockGroup, number[]>();
+
+  const orderedGroups = evaluation.locations
+    .flatMap((location) => location.groups.map((group) => ({ location, group })))
+    .sort((left, right) => {
+      const leftLoose = (
+        (left.location.isDeep &&
+          left.location.looseAllowedProducts.has(left.group.productNo)) ||
+        (left.group.location.locationType === "staging" &&
+          Number.isInteger(left.group.skuUnitQty) &&
+          left.group.availableQty < (left.group.skuUnitQty ?? 0))
+      ) ? 1 : 0;
+      const rightLoose = (
+        (right.location.isDeep &&
+          right.location.looseAllowedProducts.has(right.group.productNo)) ||
+        (right.group.location.locationType === "staging" &&
+          Number.isInteger(right.group.skuUnitQty) &&
+          right.group.availableQty < (right.group.skuUnitQty ?? 0))
+      ) ? 1 : 0;
+      return leftLoose - rightLoose;
+    });
+
+  for (const { location, group } of orderedGroups) {
+      const remainingDemand =
+        (evaluation.allocatedByProduct.get(group.productNo) ?? 0) -
+        (allocatedByProduct.get(group.productNo) ?? 0);
+      if (remainingDemand <= 0) continue;
+
+      const qty = location.isDeep && !location.looseAllowedProducts.has(group.productNo)
+        ? Math.min(
+            group.availableQty,
+            Math.floor(remainingDemand / (group.skuUnitQty ?? 1)) * (group.skuUnitQty ?? 1),
+          )
+        : Math.min(group.availableQty, remainingDemand);
+      if (qty <= 0) continue;
+      allocatedByProduct.set(
+        group.productNo,
+        (allocatedByProduct.get(group.productNo) ?? 0) + qty,
+      );
+
+      const remainingSources =
+        sourceRemaining.get(group) ?? group.sources.map((source) => source.availableQty);
+      sourceRemaining.set(group, remainingSources);
+
+      let shipmentRemaining = qty;
+      const itemDemand = demand.find((item) => item.productNo === group.productNo);
+      for (const shipment of itemDemand?.byShipment ?? []) {
+        if (shipmentRemaining <= 0) break;
+        const alreadyAllocated = allocations
+          .filter((allocation) =>
+            allocation.productNo === group.productNo &&
+            allocation.contactOrderNo === shipment.contactOrderNo,
+          )
+          .reduce((sum, allocation) => sum + allocation.qty, 0);
+        const shipmentNeed = Math.max(0, shipment.qty - alreadyAllocated);
+        const shipmentQty = Math.min(shipmentNeed, shipmentRemaining);
+        if (shipmentQty <= 0) continue;
+
+        allocations.push({
+          contactOrderNo: shipment.contactOrderNo,
+          productNo: group.productNo,
+          productName: group.productName,
+          locationNo: group.locationNo,
+          location: group.location,
+          qty: shipmentQty,
+          sources: splitSourceAllocation(group, shipmentQty, remainingSources),
+        });
+        shipmentRemaining -= shipmentQty;
+      }
+  }
+
+  const demandGaps = demand.map((item) => {
+    const allocated = allocations
+      .filter((allocation) => allocation.productNo === item.productNo)
+      .reduce((sum, allocation) => sum + allocation.qty, 0);
+    return {
+      productNo: item.productNo,
+      requiredQty: item.totalQty,
+      allocatedQty: allocated,
+      shortageQty: Math.max(0, item.totalQty - allocated),
+    };
+  });
+
+  const selectedLocations = [...new Set(allocations.map((item) => item.locationNo))];
+  const clusterZones = getZoneCluster(mainPairIndex);
+  if (mainPairIndex >= 8) clusterZones.push("DN");
+
+  return {
+    mainPairIndex,
+    clusterZones,
+    allocations,
+    demandGaps,
+    selectedLocations,
+    locationCount: selectedLocations.length,
+    totalDemandQty: demand.reduce((sum, item) => sum + item.totalQty, 0),
+    allocatedQty: allocations.reduce((sum, item) => sum + item.qty, 0),
+    isComplete: demand.length > 0 && demandGaps.every((gap) => gap.shortageQty === 0),
+  };
+}
+
+/**
+ * Exhaustively evaluates location subsets for one main cluster.
+ * All locations in an equal-distance tier are eligible together; selected
+ * locations are consumed from the main cluster outward.
+ */
+export interface ExactPickingSearchProgress {
+  visitedNodes: number;
+  candidateLocations: number;
+}
+
+/**
+ * Finds the exact minimum location set by branching on the least-supported
+ * outstanding SKU. This avoids traversing the full binary include/exclude
+ * tree for locations that cannot contribute to an unmet SKU.
+ */
+function findMinimumCoveringLocationsSingleSku(
+  locations: LocationCandidate[],
+  demand: DemandItem,
+  profile: ExactPickingTierProfile,
+): LocationCandidate[] {
+  const startedAt = performance.now();
+  const targetQty = demand.totalQty;
+  const candidates = locations
+    .filter((location) => (location.stocks.get(demand.productNo) ?? 0) > 0)
+    .sort((left, right) =>
+      (right.stocks.get(demand.productNo) ?? 0) -
+        (left.stocks.get(demand.productNo) ?? 0) ||
+      left.level - right.level ||
+      left.rackingPosition - right.rackingPosition ||
+      left.locationNo.localeCompare(right.locationNo),
+    );
+
+  profile.visitedNodes += 1;
+  if (candidates.length === 0) {
+    profile.searchMs = performance.now() - startedAt;
+    return [];
+  }
+
+  let minimumLocationCount = 0;
+  let cumulativeQty = 0;
+  for (const candidate of candidates) {
+    minimumLocationCount += 1;
+    cumulativeQty += candidate.stocks.get(demand.productNo) ?? 0;
+    if (cumulativeQty >= targetQty) break;
+  }
+
+  if (cumulativeQty < targetQty) {
+    profile.searchMs = performance.now() - startedAt;
+    return candidates;
+  }
+
+  // Find the best possible minimum rack level while keeping the minimum
+  // location count. At least one selected location must be on that level.
+  const levels = [...new Set(candidates.map((item) => item.level))].sort((a, b) => a - b);
+  let selectedLevel: number | null = null;
+  for (const level of levels) {
+    const eligible = candidates.filter((item) => item.level >= level);
+    const feasible = eligible.some((forced) => {
+      const bestOtherQty = eligible
+        .filter((item) => item !== forced)
+        .slice()
+        .sort((a, b) =>
+          (b.stocks.get(demand.productNo) ?? 0) -
+          (a.stocks.get(demand.productNo) ?? 0),
+        )
+        .slice(0, minimumLocationCount - 1)
+        .reduce((sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0), 0);
+      profile.visitedNodes += 1;
+      return (forced.stocks.get(demand.productNo) ?? 0) + bestOtherQty >= targetQty;
+    });
+    if (feasible) {
+      selectedLevel = level;
+      break;
+    }
+  }
+
+  if (selectedLevel === null) {
+    profile.searchMs = performance.now() - startedAt;
+    return candidates.slice(0, minimumLocationCount);
+  }
+
+  // With the best minimum level fixed, find the smallest possible minimum
+  // racking position, again requiring at least one location at the pair.
+  const positions = [...new Set(
+    candidates
+      .filter((item) => item.level >= selectedLevel!)
+      .map((item) => item.rackingPosition),
+  )].sort((a, b) => a - b);
+  let selectedPosition: number | null = null;
+  let bestForcedLocations: LocationCandidate[] = [];
+
+  for (const position of positions) {
+    const eligible = candidates.filter(
+      (item) => item.level >= selectedLevel! && item.rackingPosition >= position,
+    );
+    const positionCandidates = eligible.filter(
+      (item) => item.rackingPosition === position,
+    );
+    const levelCandidates = eligible.filter(
+      (item) => item.level === selectedLevel,
+    );
+
+    let bestPair: LocationCandidate[] | null = null;
+    let bestPairQty = -1;
+    for (const positionForced of positionCandidates) {
+      for (const levelForced of levelCandidates) {
+        const forced = positionForced === levelForced
+          ? [positionForced]
+          : [positionForced, levelForced];
+        if (forced.length > minimumLocationCount) continue;
+        const bestOthers = eligible
+          .filter((item) => !forced.includes(item))
+          .slice()
+          .sort((a, b) =>
+            (b.stocks.get(demand.productNo) ?? 0) -
+              (a.stocks.get(demand.productNo) ?? 0) ||
+            a.level - b.level ||
+            a.rackingPosition - b.rackingPosition ||
+            a.locationNo.localeCompare(b.locationNo),
+          )
+          .slice(0, minimumLocationCount - forced.length);
+        const totalQty = forced.reduce(
+          (sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0),
+          0,
+        ) + bestOthers.reduce(
+          (sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0),
+          0,
+        );
+        profile.visitedNodes += 1;
+        if (totalQty > bestPairQty) {
+          bestPairQty = totalQty;
+          bestPair = [...forced, ...bestOthers];
+        }
+      }
+    }
+
+    if (bestPair && bestPairQty >= targetQty) {
+      selectedPosition = position;
+      bestForcedLocations = bestPair;
+      break;
+    }
+  }
+
+  if (selectedPosition === null || bestForcedLocations.length === 0) {
+    profile.searchMs = performance.now() - startedAt;
+    return candidates.slice(0, minimumLocationCount);
+  }
+
+  const selectedSet = new Set(bestForcedLocations);
+  profile.feasibleSolutions += 1;
+  profile.searchMs = performance.now() - startedAt;
+  return locations.filter((location) => selectedSet.has(location));
+}
+
+function findMinimumCoveringLocations(
+  locations: LocationCandidate[],
+  demand: DemandItem[],
+  profile: ExactPickingTierProfile,
+  onProgress?: (progress: ExactPickingSearchProgress) => void,
+): LocationCandidate[] {
+  if (locations.length === 0 || demand.length === 0) return [];
+  if (demand.length === 1) {
+    return findMinimumCoveringLocationsSingleSku(locations, demand[0], profile);
+  }
+
+  const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
+  const selectedFlags = new Uint8Array(locations.length);
+  const excludedFlags = new Uint8Array(locations.length);
+  const selected: LocationCandidate[] = [];
+  const selectedStock = new Map<string, number>();
+
+  // Build a feasible greedy upper bound before starting exhaustive search.
+  const greedyStartedAt = performance.now();
+  const greedySelected = new Uint8Array(locations.length);
+  const greedyStock = new Map<string, number>();
+  const greedyLocations: LocationCandidate[] = [];
+
+  while (true) {
+    let complete = true;
+    for (const item of demand) {
+      if ((greedyStock.get(item.productNo) ?? 0) < item.totalQty) {
+        complete = false;
+        break;
+      }
+    }
+    if (complete) break;
+
+    let bestIndex = -1;
+    let bestGain = 0;
+    for (let index = 0; index < locations.length; index += 1) {
+      if (greedySelected[index]) continue;
+      const location = locations[index];
+      let gain = 0;
+      for (const item of demand) {
+        const remaining = Math.max(
+          0,
+          item.totalQty - (greedyStock.get(item.productNo) ?? 0),
+        );
+        gain += Math.min(remaining, location.stocks.get(item.productNo) ?? 0);
+      }
+
+      if (
+        gain > bestGain ||
+        (gain === bestGain && gain > 0 && bestIndex >= 0 && (
+          location.level < locations[bestIndex].level ||
+          (location.level === locations[bestIndex].level &&
+            location.rackingPosition < locations[bestIndex].rackingPosition)
+        ))
+      ) {
+        bestGain = gain;
+        bestIndex = index;
+      }
+    }
+
+    if (bestIndex < 0) break;
+    greedySelected[bestIndex] = 1;
+    const location = locations[bestIndex];
+    greedyLocations.push(location);
+    for (const [productNo, qty] of location.stocks) {
+      greedyStock.set(productNo, (greedyStock.get(productNo) ?? 0) + qty);
+    }
+  }
+
+  let bestEvaluation = evaluateLocations(
+    greedyLocations.length > 0 ? greedyLocations : locations,
+    demand,
+  );
+  const greedyComplete = demand.every(
+    (item) => (greedyStock.get(item.productNo) ?? 0) >= item.totalQty,
+  );
+  if (!greedyComplete) {
+    // The complete tier candidate set is feasible because tier targets are
+    // capped by the total stock available in that tier.
+    bestEvaluation = evaluateLocations(locations, demand);
+  }
+
+  profile.greedySeedMs = performance.now() - greedyStartedAt;
+  let visitedNodes = 0;
+  const searchStartedAt = performance.now();
+
+  const search = (depth: number): void => {
+    visitedNodes += 1;
+    profile.visitedNodes = visitedNodes;
+    profile.maxDepth = Math.max(profile.maxDepth, depth);
+    if (visitedNodes % 5000 === 0) {
+      onProgress?.({
+        visitedNodes,
+        candidateLocations: locations.length,
+      });
+    }
+
+    let currentAllocatedQty = 0;
+    let maximumPossibleQty = 0;
+    let minimumAdditionalLocations = 0;
+    let pivotCandidates: number[] | null = null;
+    let pivotProductNo: string | null = null;
+    let minimumAvailableLevel = Number.MAX_SAFE_INTEGER;
+    let minimumAvailableRackingPosition = Number.MAX_SAFE_INTEGER;
+
+    for (const item of demand) {
+      const selectedQty = selectedStock.get(item.productNo) ?? 0;
+      const remainingQty = Math.max(0, item.totalQty - selectedQty);
+      currentAllocatedQty += item.totalQty - remainingQty;
+      if (remainingQty === 0) {
+        maximumPossibleQty += item.totalQty;
+        continue;
+      }
+
+      let availableQty = 0;
+      const candidates: number[] = [];
+      const candidateQuantities: number[] = [];
+
+      for (let index = 0; index < locations.length; index += 1) {
+        if (selectedFlags[index] || excludedFlags[index]) continue;
+        const qty = locations[index].stocks.get(item.productNo) ?? 0;
+        if (qty <= 0) continue;
+        candidates.push(index);
+        candidateQuantities.push(qty);
+        availableQty += qty;
+        minimumAvailableLevel = Math.min(
+          minimumAvailableLevel,
+          locations[index].level,
+        );
+        minimumAvailableRackingPosition = Math.min(
+          minimumAvailableRackingPosition,
+          locations[index].rackingPosition,
+        );
+      }
+
+      if (availableQty < remainingQty || candidateQuantities.length === 0) {
+        profile.availabilityPruned += 1;
+        return;
+      }
+
+      maximumPossibleQty += Math.min(
+        item.totalQty,
+        selectedQty + availableQty,
+      );
+
+      // A SKU needs at least as many locations as the shortest prefix of
+      // its largest remaining stock quantities that covers its remaining
+      // demand. This is a stronger admissible lower bound than using only
+      // the largest single location.
+      candidateQuantities.sort((left, right) => right - left);
+      let coveredQty = 0;
+      let skuMinimumLocations = 0;
+      for (const qty of candidateQuantities) {
+        coveredQty += qty;
+        skuMinimumLocations += 1;
+        if (coveredQty >= remainingQty) break;
+      }
+      minimumAdditionalLocations = Math.max(
+        minimumAdditionalLocations,
+        skuMinimumLocations,
+      );
+
+      if (!pivotCandidates || candidates.length < pivotCandidates.length) {
+        pivotCandidates = candidates;
+        pivotProductNo = item.productNo;
+      }
+    }
+
+    if (currentAllocatedQty === totalDemandQty) {
+      profile.feasibleSolutions += 1;
+      const current = evaluateLocations([...selected], demand);
+      if (compareEvaluations(current, bestEvaluation, totalDemandQty) < 0) {
+        bestEvaluation = current;
+      }
+      return;
+    }
+
+    if (selected.length >= bestEvaluation.locationCount) {
+      profile.locationBoundPruned += 1;
+      return;
+    }
+    if (maximumPossibleQty < totalDemandQty) {
+      profile.availabilityPruned += 1;
+      return;
+    }
+    if (selected.length + minimumAdditionalLocations > bestEvaluation.locationCount) {
+      profile.locationBoundPruned += 1;
+      return;
+    }
+
+    if (selected.length + minimumAdditionalLocations === bestEvaluation.locationCount) {
+      const currentLowestLevel = selected.reduce(
+        (minimum, location) => Math.min(minimum, location.level),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const currentLowestRackingPosition = selected.reduce(
+        (minimum, location) => Math.min(minimum, location.rackingPosition),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const bestPossibleLowestLevel = Math.min(
+        currentLowestLevel,
+        minimumAvailableLevel,
+      );
+
+      if (bestPossibleLowestLevel > bestEvaluation.lowestLevel) {
+        profile.tieBreakPruned += 1;
+        return;
+      }
+      if (bestPossibleLowestLevel === bestEvaluation.lowestLevel) {
+        const bestPossibleLowestRackingPosition = Math.min(
+          currentLowestRackingPosition,
+          minimumAvailableRackingPosition,
+        );
+        if (
+          bestPossibleLowestRackingPosition >=
+          bestEvaluation.lowestRackingPosition
+        ) {
+          profile.tieBreakPruned += 1;
+          return;
+        }
+      }
+    }
+
+    if (!pivotCandidates || pivotCandidates.length === 0) return;
+
+    const pivotSku = pivotProductNo;
+    pivotCandidates.sort((leftIndex, rightIndex) => {
+      const leftQty = locations[leftIndex].stocks.get(pivotSku ?? "") ?? 0;
+      const rightQty = locations[rightIndex].stocks.get(pivotSku ?? "") ?? 0;
+      return (
+        rightQty - leftQty ||
+        locations[leftIndex].level - locations[rightIndex].level ||
+        locations[leftIndex].rackingPosition - locations[rightIndex].rackingPosition
+      );
+    });
+
+    // Each branch selects the next candidate for the pivot SKU and excludes
+    // earlier candidates, so every feasible location set is considered once.
+    const excludedInThisLevel: number[] = [];
+    for (const index of pivotCandidates) {
+      if (excludedFlags[index]) continue;
+
+      const location = locations[index];
+      selectedFlags[index] = 1;
+      selected.push(location);
+      for (const [productNo, qty] of location.stocks) {
+        selectedStock.set(productNo, (selectedStock.get(productNo) ?? 0) + qty);
+      }
+
+      search(depth + 1);
+
+      selected.pop();
+      selectedFlags[index] = 0;
+      for (const [productNo, qty] of location.stocks) {
+        const nextQty = (selectedStock.get(productNo) ?? 0) - qty;
+        if (nextQty > 0) selectedStock.set(productNo, nextQty);
+        else selectedStock.delete(productNo);
+      }
+
+      excludedFlags[index] = 1;
+      excludedInThisLevel.push(index);
+    }
+
+    for (const index of excludedInThisLevel) {
+      excludedFlags[index] = 0;
+    }
+  };
+
+  search(0);
+  profile.searchMs = performance.now() - searchStartedAt;
+  onProgress?.({
+    visitedNodes,
+    candidateLocations: locations.length,
+  });
+  return bestEvaluation.locations;
+}
+
+/**
+ * Exact location selection with strict tier priority:
+ * a farther tier is considered only when the closer tier's total stock cannot
+ * satisfy the remaining demand. Both sides at the same distance share a tier.
+ */
+export function solveExactPicking(
+  input: ExactPickingInput,
+  onProgress?: (progress: ExactPickingSearchProgress) => void,
+  onProfile?: (profile: ExactPickingPairProfile) => void,
+): ExactPickingResult {
+  const pairStartedAt = performance.now();
+  const demand: DemandItem[] = input.demand
+    .map((item) => ({
+      productNo: item.productNo.trim(),
+      totalQty: item.totalQty,
+      byShipment: item.byShipment,
+    }))
+    .filter((item) =>
+      item.productNo.length > 0 &&
+      Number.isFinite(item.totalQty) &&
+      item.totalQty > 0,
+    );
+
+  const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
+  const requiredProducts = new Set(demand.map((item) => item.productNo));
+  const distinctRequiredSkusWithStock = new Set(
+    input.stockGroups
+      .filter((group) =>
+        getLocationTier(group.location, input.mainPairIndex) === 0 &&
+        requiredProducts.has(group.productNo) &&
+        Number.isFinite(group.availableQty) &&
+        group.availableQty > 0 &&
+        (!group.location.isDeep ||
+          (Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0))
+      )
+      .map((group) => group.productNo),
+  ).size;
+  const shouldExpand = shouldExpandZoneSearch(distinctRequiredSkusWithStock);
+
+  const locations = buildLocationCandidates(
+    input.stockGroups,
+    input.mainPairIndex,
+    requiredProducts,
+  ).filter((location) => shouldExpand || location.tier === 0);
+  const preprocessingMs = performance.now() - pairStartedAt;
+  const selectedLocations: LocationCandidate[] = [];
+  const rackAllocatedByProduct = new Map<string, number>();
+  const tierProfiles: ExactPickingTierProfile[] = [];
+  const remainingByProduct = new Map(
+    demand.map((item) => [item.productNo, item.totalQty]),
+  );
+
+  const tiers = [...new Set(locations.map((location) => location.tier))].sort((a, b) => a - b);
+
+  for (const tier of tiers) {
+    const tierLocations = locations.filter((location) => location.tier === tier);
+    const tierProfile: ExactPickingTierProfile = {
+      tier,
+      candidateLocations: 0,
+      candidateLocationsPerSku: demand.map(() => 0),
+      visitedNodes: 0,
+      maxDepth: 0,
+      feasibleSolutions: 0,
+      availabilityPruned: 0,
+      locationBoundPruned: 0,
+      tieBreakPruned: 0,
+      greedySeedMs: 0,
+      searchMs: 0,
+    };
+
+    for (const phase of ["staging", "rack", "deep"] as const) {
+      const remainingDemand = demand
+        .map((item) => ({
+          ...item,
+          totalQty: remainingByProduct.get(item.productNo) ?? 0,
+        }))
+        .filter((item) => item.totalQty > 0);
+      if (remainingDemand.length === 0) break;
+
+      const phaseLocations = phase === "deep"
+        ? buildDeepLocationCandidates(
+            tierLocations.filter((location) => location.isDeep),
+            input.stockGroups,
+            remainingDemand,
+            new Set(
+              selectedLocations
+                .filter((selected) => !selected.isDeep)
+                .map((selected) => selected.locationNo),
+            ),
+          )
+        : tierLocations.filter((location) =>
+            !location.isDeep &&
+            location.groups.some((group) =>
+              phase === "staging"
+                ? group.location.locationType === "staging"
+                : group.location.locationType === "rack",
+            ),
+          );
+      if (phaseLocations.length === 0) continue;
+
+      const tierStock = new Map<string, number>();
+      for (const location of phaseLocations) {
+        for (const [productNo, qty] of location.stocks) {
+          tierStock.set(productNo, (tierStock.get(productNo) ?? 0) + qty);
+        }
+      }
+
+      const tierTargets = remainingDemand
+        .map((item) => {
+          const availableQty = tierStock.get(item.productNo) ?? 0;
+          const canTakeLoose = phaseLocations.some((location) =>
+            location.looseAllowedProducts.has(item.productNo)
+          );
+          const upp = phaseLocations
+            .flatMap((location) => location.groups)
+            .find((group) => group.productNo === item.productNo)?.skuUnitQty;
+          const targetQty = canTakeLoose
+            ? Math.min(item.totalQty, availableQty)
+            : Number.isInteger(upp) && (upp ?? 0) > 0
+              ? Math.min(
+                  Math.floor(item.totalQty / upp!) * upp!,
+                  availableQty,
+                )
+              : Math.min(item.totalQty, availableQty);
+          return { ...item, totalQty: targetQty };
+        })
+        .filter((item) => item.totalQty > 0);
+      if (tierTargets.length === 0) continue;
+
+      tierProfile.candidateLocations += phaseLocations.length;
+      for (const item of remainingDemand) {
+        const profileIndex = demand.findIndex(
+          (demandItem) => demandItem.productNo === item.productNo,
+        );
+        if (profileIndex < 0) continue;
+        tierProfile.candidateLocationsPerSku[profileIndex] += phaseLocations.reduce(
+          (count, location) => count + (location.stocks.has(item.productNo) ? 1 : 0),
+          0,
+        );
+      }
+
+      const selectedPhaseLocations = findMinimumCoveringLocations(
+        phaseLocations,
+        tierTargets,
+        tierProfile,
+        onProgress,
+      );
+      selectedLocations.push(...selectedPhaseLocations);
+
+      for (const item of tierTargets) {
+        remainingByProduct.set(
+          item.productNo,
+          Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
+        );
+        if (phase !== "staging") {
+          rackAllocatedByProduct.set(
+            item.productNo,
+            (rackAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
+          );
+        }
+      }
+    }
+
+    if (tierProfile.candidateLocations > 0) tierProfiles.push(tierProfile);
+    if ([...remainingByProduct.values()].every((qty) => qty === 0)) break;
+  }
+  // Loose Staging stock is a last resort: every eligible rack location in
+  // the solver's relevant search scope must have been consumed for that SKU.
+  const rackAvailableByProduct = new Map<string, number>();
+  for (const location of locations) {
+    if (location.groups.every((group) => group.location.locationType !== "rack")) continue;
+    for (const group of location.groups) {
+      if (group.location.locationType !== "rack") continue;
+      rackAvailableByProduct.set(
+        group.productNo,
+        (rackAvailableByProduct.get(group.productNo) ?? 0) + group.availableQty,
+      );
+    }
+  }
+
+  const looseStagingByLocation = new Map<string, LocationCandidate>();
+  for (const group of input.stockGroups) {
+    if (
+      group.location.locationType !== "staging" ||
+      !requiredProducts.has(group.productNo) ||
+      !Number.isFinite(group.availableQty) ||
+      group.availableQty <= 0 ||
+      !Number.isInteger(group.skuUnitQty) ||
+      (group.skuUnitQty ?? 0) <= 0
+    ) continue;
+
+    const rackAvailable = rackAvailableByProduct.get(group.productNo) ?? 0;
+    const rackAllocated = rackAllocatedByProduct.get(group.productNo) ?? 0;
+    if (rackAllocated < rackAvailable) continue;
+
+    const upp = group.skuUnitQty!;
+    const looseQty = group.availableQty % upp;
+    const remainingDemand = remainingByProduct.get(group.productNo) ?? 0;
+    const allowedQty = Math.min(looseQty, remainingDemand);
+    if (allowedQty <= 0) continue;
+
+    const fullPalletQty = group.availableQty - looseQty;
+    let sourceToSkip = fullPalletQty;
+    let sourceRemaining = allowedQty;
+    const sources = group.sources.flatMap((source) => {
+      const afterFullPallet = Math.max(0, source.availableQty - sourceToSkip);
+      sourceToSkip = Math.max(0, sourceToSkip - source.availableQty);
+      const qty = Math.min(afterFullPallet, sourceRemaining);
+      sourceRemaining -= qty;
+      return qty > 0 ? [{ ...source, availableQty: qty }] : [];
+    });
+    if (sources.length === 0) continue;
+
+    const tier = getLocationTier(group.location, input.mainPairIndex);
+    if (tier === null || (!shouldExpand && tier !== 0)) continue;
+
+    const looseGroup = { ...group, availableQty: allowedQty, sources };
+    let candidate = looseStagingByLocation.get(group.locationNo);
+    if (!candidate) {
+      candidate = {
+        locationNo: group.locationNo,
+        tier,
+        level: getLocationLevel(group.location),
+        rackingPosition: getLocationPosition(group.location),
+        isDeep: false,
+        looseAllowedProducts: new Set([group.productNo]),
+        stocks: new Map(),
+        groups: [],
+      };
+      looseStagingByLocation.set(group.locationNo, candidate);
+    }
+    candidate.stocks.set(
+      group.productNo,
+      (candidate.stocks.get(group.productNo) ?? 0) + allowedQty,
+    );
+    candidate.groups.push(looseGroup);
+  }
+
+  if (looseStagingByLocation.size > 0) {
+    const selectedStagingByLocation = new Map(
+      selectedLocations
+        .filter((location) => location.groups.some((group) => group.location.locationType === "staging"))
+        .map((location) => [location.locationNo, location]),
+    );
+    const looseCandidates = [...looseStagingByLocation.values()].map((candidate) => {
+      const existing = selectedStagingByLocation.get(candidate.locationNo);
+      if (!existing) return candidate;
+      existing.groups.push(...candidate.groups);
+      for (const [productNo, qty] of candidate.stocks) {
+        existing.stocks.set(productNo, (existing.stocks.get(productNo) ?? 0) + qty);
+        existing.looseAllowedProducts.add(productNo);
+      }
+      return existing;
+    });
+    const fallbackDemand = demand
+      .map((item) => ({
+        ...item,
+        totalQty: remainingByProduct.get(item.productNo) ?? 0,
+      }))
+      .filter((item) => item.totalQty > 0);
+    if (fallbackDemand.length > 0) {
+      const fallbackProfile: ExactPickingTierProfile = {
+        tier: Number.MAX_SAFE_INTEGER,
+        candidateLocations: looseCandidates.length,
+        candidateLocationsPerSku: demand.map((item) =>
+          looseCandidates.filter((location) => location.stocks.has(item.productNo)).length,
+        ),
+        visitedNodes: 0,
+        maxDepth: 0,
+        feasibleSolutions: 0,
+        availabilityPruned: 0,
+        locationBoundPruned: 0,
+        tieBreakPruned: 0,
+        greedySeedMs: 0,
+        searchMs: 0,
+      };
+      selectedLocations.push(
+        ...findMinimumCoveringLocations(looseCandidates, fallbackDemand, fallbackProfile, onProgress),
+      );
+      for (const item of fallbackDemand) {
+        const allocated = Math.min(
+          item.totalQty,
+          looseCandidates.reduce(
+            (sum, location) => sum + (location.stocks.get(item.productNo) ?? 0),
+            0,
+          ),
+        );
+        remainingByProduct.set(item.productNo, Math.max(0, item.totalQty - allocated));
+      }
+    }
+  }
+
+  const resultBuildStartedAt = performance.now();
+  const uniqueSelectedLocations = [
+    ...new Map(selectedLocations.map((location) => [location.locationNo, location])).values(),
+  ];
+  const evaluation = evaluateLocations(uniqueSelectedLocations, demand);
+  const result = buildResult(input.mainPairIndex, demand, evaluation);
+  const resultBuildMs = performance.now() - resultBuildStartedAt;
+  onProfile?.({
+    mainPairIndex: input.mainPairIndex,
+    preprocessingMs,
+    tiers: tierProfiles,
+    resultBuildMs,
+    totalMs: performance.now() - pairStartedAt,
+  });
+  return {
+    ...result,
+    totalDemandQty,
+  };
+}
+
+export interface GlobalExactPickingInput {
+  stockGroups: EligibleStockGroup[];
+  demand: AggregatedSkuDemand[];
+}
+
+export interface ExactPickingTierProfile {
+  tier: number;
+  candidateLocations: number;
+  candidateLocationsPerSku: number[];
+  visitedNodes: number;
+  maxDepth: number;
+  feasibleSolutions: number;
+  availabilityPruned: number;
+  locationBoundPruned: number;
+  tieBreakPruned: number;
+  greedySeedMs: number;
+  searchMs: number;
+}
+
+export interface ExactPickingPairProfile {
+  mainPairIndex: number;
+  preprocessingMs: number;
+  tiers: ExactPickingTierProfile[];
+  resultBuildMs: number;
+  totalMs: number;
+}
+
+export interface GlobalExactPickingProfile {
+  totalMs: number;
+  pairProfiles: ExactPickingPairProfile[];
+  scoringMs: number;
+}
+
+export interface GlobalExactPickingResult {
+  profiling: GlobalExactPickingProfile;
+  recommendation: ExactPickingResult;
+  score: ClusterScore;
+  alternatives: Array<{
+    mainPairIndex: number;
+    locationCount: number;
+    finalScore: number;
+    isComplete: boolean;
+  }>;
+}
+
+function getClusterCoverage(
+  mainPairIndex: number,
+  stockGroups: EligibleStockGroup[],
+  demand: DemandItem[],
+): {
+  requiredSkuCount: number;
+  skuWithEligibleStockInCluster: number;
+  totalDemandQty: number;
+  demandCoveredByClusterQty: number;
+} {
+  const stockByProduct = new Map<string, number>();
+  for (const group of stockGroups) {
+    if (
+      getLocationTier(group.location, mainPairIndex) === 0 &&
+      Number.isFinite(group.availableQty) &&
+      group.availableQty > 0 &&
+      (!group.location.isDeep ||
+        (Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0))
+    ) {
+      stockByProduct.set(
+        group.productNo,
+        (stockByProduct.get(group.productNo) ?? 0) + group.availableQty,
+      );
+    }
+  }
+
+  let skuWithEligibleStockInCluster = 0;
+  let demandCoveredByClusterQty = 0;
+  let totalDemandQty = 0;
+  for (const item of demand) {
+    const available = stockByProduct.get(item.productNo) ?? 0;
+    if (available > 0) skuWithEligibleStockInCluster += 1;
+    demandCoveredByClusterQty += Math.min(item.totalQty, available);
+    totalDemandQty += item.totalQty;
+  }
+
+  return {
+    requiredSkuCount: demand.length,
+    skuWithEligibleStockInCluster,
+    totalDemandQty,
+    demandCoveredByClusterQty,
+  };
+}
+
+export interface GlobalExactPickingProgress {
+  mainPairIndex: number;
+  completedMainPairs: number;
+  totalMainPairs: number;
+  phase: "starting" | "searching" | "completed";
+  visitedNodes: number;
+  candidateLocations: number;
+}
+
+/** Evaluates every configured main pair using exact allocation for each alternative. */
+export function solveGlobalExactPicking(
+  input: GlobalExactPickingInput,
+  onProgress?: (progress: GlobalExactPickingProgress) => void,
+): GlobalExactPickingResult {
+  const demand: DemandItem[] = input.demand
+    .map((item) => ({
+      productNo: item.productNo.trim(),
+      totalQty: item.totalQty,
+      byShipment: item.byShipment,
+    }))
+    .filter((item) =>
+      item.productNo.length > 0 &&
+      Number.isFinite(item.totalQty) &&
+      item.totalQty > 0,
+    );
+
+  const globalStartedAt = performance.now();
+  const plans: ExactPickingResult[] = [];
+  const pairProfiles: ExactPickingPairProfile[] = [];
+  for (let index = 0; index < 9; index += 1) {
+    const mainPairIndex = index + 1;
+    onProgress?.({
+      mainPairIndex,
+      completedMainPairs: index,
+      totalMainPairs: 9,
+      phase: "starting",
+      visitedNodes: 0,
+      candidateLocations: 0,
+    });
+
+    const plan = solveExactPicking(
+      { ...input, mainPairIndex },
+      (progress) => onProgress?.({
+        mainPairIndex,
+        completedMainPairs: index,
+        totalMainPairs: 9,
+        phase: "searching",
+        visitedNodes: progress.visitedNodes,
+        candidateLocations: progress.candidateLocations,
+      }),
+      (profile) => pairProfiles.push(profile),
+    );
+    plans.push(plan);
+
+    onProgress?.({
+      mainPairIndex,
+      completedMainPairs: index + 1,
+      totalMainPairs: 9,
+      phase: "completed",
+      visitedNodes: 0,
+      candidateLocations: 0,
+    });
+  }
+  const scoringStartedAt = performance.now();
+  const completePlans = plans.filter((plan) => plan.isComplete && plan.locationCount > 0);
+  const nonEmptyPlans = plans.filter((plan) => plan.locationCount > 0);
+  const baselinePlans = completePlans.length > 0 ? completePlans : nonEmptyPlans;
+  const minimumLocations = baselinePlans.length > 0
+    ? Math.min(...baselinePlans.map((plan) => plan.locationCount))
+    : 0;
+  const scored = plans.map((plan) => ({
+    plan,
+    score: calculateClusterScore({
+      pairIndex: plan.mainPairIndex,
+      coverage: getClusterCoverage(plan.mainPairIndex, input.stockGroups, demand),
+      minimumLocations,
+      alternativeLocations: plan.locationCount,
+    }),
+  }));
+
+  const SCORE_EPSILON = 1e-12;
+  scored.sort((left, right) => {
+    const scoreDifference = right.score.finalScore - left.score.finalScore;
+    if (Math.abs(scoreDifference) > SCORE_EPSILON) return scoreDifference;
+
+    const leftTieBreak = {
+      locationCount: left.plan.locationCount,
+      lowestLevel: left.plan.allocations.reduce(
+        (min, item) => Math.min(min, getLocationLevel(item.location)),
+        Number.MAX_SAFE_INTEGER,
+      ),
+      lowestRackingPosition: left.plan.allocations.reduce(
+        (min, item) => Math.min(min, getLocationPosition(item.location)),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    };
+    const rightTieBreak = {
+      locationCount: right.plan.locationCount,
+      lowestLevel: right.plan.allocations.reduce(
+        (min, item) => Math.min(min, getLocationLevel(item.location)),
+        Number.MAX_SAFE_INTEGER,
+      ),
+      lowestRackingPosition: right.plan.allocations.reduce(
+        (min, item) => Math.min(min, getLocationPosition(item.location)),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    };
+    return compareAllocationTieBreak(leftTieBreak, rightTieBreak);
+  });
+
+  const best = scored[0];
+  const scoringMs = performance.now() - scoringStartedAt;
+  return {
+    profiling: {
+      totalMs: performance.now() - globalStartedAt,
+      pairProfiles,
+      scoringMs,
+    },
+    recommendation: best.plan,
+    score: best.score,
+    alternatives: scored.map(({ plan, score }) => ({
+      mainPairIndex: plan.mainPairIndex,
+      locationCount: plan.locationCount,
+      finalScore: score.finalScore,
+      isComplete: plan.isComplete,
+    })),
+  };
+}

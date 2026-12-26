@@ -79,6 +79,7 @@ export function PickplanWorkspace() {
           requiredColumns={OUTBOUND_REQUIRED_COLUMNS}
           previewColumns={OUTBOUND_PREVIEW_COLUMNS}
           pastePlaceholder={"Contact Order No\tCustomer No\tCustomer Name\tProduct No\tQty"}
+          downloadTemplateColumns={OUTBOUND_REQUIRED_COLUMNS}
           initialRows={outboundRows}
           initialValidation={outboundValidation}
           importFromBuffer={importOutboundFromBuffer}
