@@ -556,6 +556,13 @@ export function ShipmentSelector() {
             <CardDescription>Baseline waktu dan kompleksitas pencarian untuk sembilan Pair.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
+            {recommendation.profiling.pairProfiles.some((pair) =>
+              pair.tiers.some((tier) => tier.searchBudgetReached),
+            ) && (
+              <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-foreground">
+                Batas pencarian tercapai pada sebagian alternatif. Rekomendasi menggunakan hasil terbaik yang ditemukan; optimalitas seluruh alternatif belum dapat dipastikan.
+              </p>
+            )}
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-lg border border-border px-3 py-2">
                 <p className="text-xs text-muted-foreground">Total Solver</p>
