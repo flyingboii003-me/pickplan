@@ -405,7 +405,7 @@ function buildResult(
 }
 
 /**
- * Exhaustively evaluates location subsets for one main cluster.
+ * Searches location subsets for one main cluster within a bounded search budget.
  * All locations in an equal-distance tier are eligible together; selected
  * locations are consumed from the main cluster outward.
  */
@@ -418,9 +418,8 @@ const MAX_EXACT_SEARCH_NODES = 25_000;
 const MAX_EXACT_SEARCH_MS = 200;
 
 /**
- * Finds the exact minimum location set by branching on the least-supported
- * outstanding SKU. This avoids traversing the full binary include/exclude
- * tree for locations that cannot contribute to an unmet SKU.
+ * Finds a minimum-location candidate for one SKU, with a feasible fallback
+ * when the tie-break search reaches its budget.
  */
 function findMinimumCoveringLocationsSingleSku(
   locations: LocationCandidate[],
@@ -448,6 +447,7 @@ function findMinimumCoveringLocationsSingleSku(
     performance.now() - startedAt >= MAX_EXACT_SEARCH_MS;
   const returnFeasibleFallback = () => {
     profile.searchBudgetReached = true;
+    profile.feasibleSolutions += 1;
     profile.searchMs += performance.now() - startedAt;
     return candidates.slice(0, minimumLocationCount);
   };
@@ -676,7 +676,8 @@ function findMinimumCoveringLocations(
     demand,
   );
 
-  profile.greedySeedMs = performance.now() - greedyStartedAt;
+  profile.greedySeedMs += performance.now() - greedyStartedAt;
+  if (greedyComplete) profile.feasibleSolutions += 1;
   let visitedNodes = 0;
   let searchBudgetReached = false;
   const searchStartedAt = performance.now();
