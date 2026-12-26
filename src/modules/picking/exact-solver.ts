@@ -134,6 +134,7 @@ function limitDeepGroupQty(
   group: EligibleStockGroup,
   demandQty: number,
   allStockGroups: EligibleStockGroup[],
+  consumedFrontLocations: Set<string>,
 ): EligibleStockGroup | null {
   const upp = group.skuUnitQty;
   if (!Number.isInteger(upp) || (upp ?? 0) <= 0) return null;
@@ -143,6 +144,7 @@ function limitDeepGroupQty(
   const hasNearbyFrontStock = allStockGroups.some((stock) =>
     stock.productNo === group.productNo &&
     !stock.location.isDeep &&
+    !consumedFrontLocations.has(stock.locationNo) &&
     stock.location.locationType === "rack" &&
     nearbyZones.includes(stock.location.zone) &&
     Number.isFinite(stock.availableQty) &&
@@ -175,6 +177,7 @@ function buildDeepLocationCandidates(
   locations: LocationCandidate[],
   stockGroups: EligibleStockGroup[],
   demand: DemandItem[],
+  consumedFrontLocations: Set<string>,
 ): LocationCandidate[] {
   const demandByProduct = new Map(demand.map((item) => [item.productNo, item.totalQty]));
   return locations.flatMap((location) => {
@@ -183,6 +186,7 @@ function buildDeepLocationCandidates(
         group,
         demandByProduct.get(group.productNo) ?? 0,
         stockGroups,
+        consumedFrontLocations,
       );
       return limited ? [limited] : [];
     });
@@ -866,6 +870,11 @@ export function solveExactPicking(
             tierLocations.filter((location) => location.isDeep),
             input.stockGroups,
             remainingDemand,
+            new Set(
+              selectedLocations
+                .filter((selected) => !selected.isDeep)
+                .map((selected) => selected.locationNo),
+            ),
           )
         : tierLocations.filter((location) => !location.isDeep);
       if (phaseLocations.length === 0) continue;
