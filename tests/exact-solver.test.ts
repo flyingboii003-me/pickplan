@@ -521,3 +521,34 @@ test("loose Staging remainder is blocked while any relevant rack stock remains",
   assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
   assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
 });
+
+test("multi-SKU search respects its node budget and keeps a complete greedy result", () => {
+  const stockGroups: EligibleStockGroup[] = [];
+  for (let index = 1; index <= 60; index += 1) {
+    stockGroups.push(
+      stock("SKU-A", `NK-A-${String(index).padStart(3, "0")}`, "NK", 1, 1, index),
+      stock("SKU-B", `NK-B-${String(index).padStart(3, "0")}`, "NK", 1, 1, index + 60),
+    );
+  }
+
+  let profile: Parameters<NonNullable<Parameters<typeof solveExactPicking>[2]>>[0] | null = null;
+  const result = solveExactPicking(
+    {
+      mainPairIndex: 1,
+      stockGroups,
+      demand: [demand("SKU-A", 30), demand("SKU-B", 30)],
+    },
+    undefined,
+    (nextProfile) => {
+      profile = nextProfile;
+    },
+  );
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 60);
+  assert.equal(result.locationCount, 60);
+  assert.ok(profile);
+  assert.equal(profile.tiers[0].searchBudgetReached, true);
+  assert.ok(profile.tiers[0].visitedNodes <= 25_000);
+});
+
