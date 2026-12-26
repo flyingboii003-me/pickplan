@@ -414,6 +414,9 @@ export interface ExactPickingSearchProgress {
   candidateLocations: number;
 }
 
+const MAX_EXACT_SEARCH_NODES = 25_000;
+const MAX_EXACT_SEARCH_MS = 200;
+
 /**
  * Finds the exact minimum location set by branching on the least-supported
  * outstanding SKU. This avoids traversing the full binary include/exclude
@@ -627,26 +630,46 @@ function findMinimumCoveringLocations(
     }
   }
 
-  let bestEvaluation = evaluateLocations(
-    greedyLocations.length > 0 ? greedyLocations : locations,
-    demand,
-  );
   const greedyComplete = demand.every(
     (item) => (greedyStock.get(item.productNo) ?? 0) >= item.totalQty,
   );
-  if (!greedyComplete) {
-    // The complete tier candidate set is feasible because tier targets are
-    // capped by the total stock available in that tier.
-    bestEvaluation = evaluateLocations(locations, demand);
+  let improvedGreedyLocations = [...greedyLocations];
+  if (greedyComplete) {
+    // Local improvement: remove any location that is not required to cover demand.
+    for (let index = improvedGreedyLocations.length - 1; index >= 0; index -= 1) {
+      const candidate = improvedGreedyLocations.filter((_, candidateIndex) => candidateIndex !== index);
+      const candidateStock = new Map<string, number>();
+      for (const location of candidate) {
+        for (const [productNo, qty] of location.stocks) {
+          candidateStock.set(productNo, (candidateStock.get(productNo) ?? 0) + qty);
+        }
+      }
+      if (demand.every((item) => (candidateStock.get(item.productNo) ?? 0) >= item.totalQty)) {
+        improvedGreedyLocations = candidate;
+      }
+    }
   }
+
+  let bestEvaluation = evaluateLocations(
+    greedyComplete ? improvedGreedyLocations : locations,
+    demand,
+  );
 
   profile.greedySeedMs = performance.now() - greedyStartedAt;
   let visitedNodes = 0;
+  let searchBudgetReached = false;
   const searchStartedAt = performance.now();
 
   const search = (depth: number): void => {
+    if (
+      visitedNodes >= MAX_EXACT_SEARCH_NODES ||
+      performance.now() - searchStartedAt >= MAX_EXACT_SEARCH_MS
+    ) {
+      searchBudgetReached = true;
+      return;
+    }
     visitedNodes += 1;
-    profile.visitedNodes = visitedNodes;
+    profile.visitedNodes += 1;
     profile.maxDepth = Math.max(profile.maxDepth, depth);
     if (visitedNodes % 5000 === 0) {
       onProgress?.({
@@ -819,6 +842,7 @@ function findMinimumCoveringLocations(
 
       excludedFlags[index] = 1;
       excludedInThisLevel.push(index);
+      if (searchBudgetReached) break;
     }
 
     for (const index of excludedInThisLevel) {
@@ -827,7 +851,8 @@ function findMinimumCoveringLocations(
   };
 
   search(0);
-  profile.searchMs = performance.now() - searchStartedAt;
+  profile.searchBudgetReached ||= searchBudgetReached;
+  profile.searchMs += performance.now() - searchStartedAt;
   onProgress?.({
     visitedNodes,
     candidateLocations: locations.length,
@@ -903,6 +928,7 @@ export function solveExactPicking(
       tieBreakPruned: 0,
       greedySeedMs: 0,
       searchMs: 0,
+      searchBudgetReached: false,
     };
 
     for (const phase of ["staging", "rack", "deep"] as const) {
@@ -1110,6 +1136,7 @@ export function solveExactPicking(
         tieBreakPruned: 0,
         greedySeedMs: 0,
         searchMs: 0,
+        searchBudgetReached: false,
       };
       selectedLocations.push(
         ...findMinimumCoveringLocations(looseCandidates, fallbackDemand, fallbackProfile, onProgress),
@@ -1164,6 +1191,7 @@ export interface ExactPickingTierProfile {
   tieBreakPruned: number;
   greedySeedMs: number;
   searchMs: number;
+  searchBudgetReached: boolean;
 }
 
 export interface ExactPickingPairProfile {
