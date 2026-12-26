@@ -538,7 +538,7 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
     ),
   );
 
-  let profile: ExactPickingPairProfile | null = null;
+  const profiles: ExactPickingPairProfile[] = [];
   const result = solveExactPicking(
     {
       mainPairIndex: 1,
@@ -547,10 +547,11 @@ test("single-SKU tie-break search respects its budget and keeps a complete resul
     },
     undefined,
     (nextProfile) => {
-      profile = nextProfile;
+      profiles.push(nextProfile);
     },
   );
 
+  const profile = profiles[0];
   assert.equal(result.isComplete, true);
   assert.equal(result.allocatedQty, 1500);
   assert.equal(result.locationCount, 1500);
