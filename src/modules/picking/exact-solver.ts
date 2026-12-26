@@ -297,10 +297,174 @@ function splitSourceAllocation(
   return sources;
 }
 
+
+function splitSourceDetails(
+  sources: PickingAllocation["sources"],
+  qty: number,
+): { kept: PickingAllocation["sources"]; removed: PickingAllocation["sources"] } {
+  let remaining = qty;
+  const kept: PickingAllocation["sources"] = [];
+  const removed: PickingAllocation["sources"] = [];
+  for (const source of sources) {
+    const keptQty = Math.min(source.availableQty, remaining);
+    remaining -= keptQty;
+    if (keptQty > 0) kept.push({ ...source, availableQty: keptQty });
+    const removedQty = source.availableQty - keptQty;
+    if (removedQty > 0) removed.push({ ...source, availableQty: removedQty });
+  }
+  return { kept, removed };
+}
+
+function sourceIdentity(locationNo: string, source: PickingAllocation["sources"][number]): string {
+  return [locationNo, source.invenNo ?? "", source.lotNo ?? "", source.palletNo ?? ""].join("|");
+}
+
+function prioritizeRackLooseRemainder(
+  allocations: PickingAllocation[],
+  demand: DemandItem[],
+  locations: LocationCandidate[],
+): void {
+  for (const item of demand) {
+    const upp = locations
+      .flatMap((location) => location.groups)
+      .find((group) => group.productNo === item.productNo && Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0)
+      ?.skuUnitQty;
+    if (!Number.isInteger(upp) || (upp ?? 0) <= 0) continue;
+
+    const looseQty = item.totalQty % upp!;
+    if (looseQty <= 0) continue;
+
+    const currentQty = allocations
+      .filter((allocation) => allocation.productNo === item.productNo)
+      .reduce((sum, allocation) => sum + allocation.qty, 0);
+    const fullPalletQty = item.totalQty - looseQty;
+    if (currentQty < fullPalletQty) continue;
+
+    const removeQty = Math.min(looseQty, currentQty - fullPalletQty);
+    const removed: Array<{
+      allocation: PickingAllocation;
+      qty: number;
+      sources: PickingAllocation["sources"];
+    }> = [];
+
+    let remainingToRemove = removeQty;
+    for (let index = allocations.length - 1; index >= 0 && remainingToRemove > 0; index -= 1) {
+      const allocation = allocations[index];
+      if (allocation.productNo !== item.productNo) continue;
+      const qty = Math.min(allocation.qty, remainingToRemove);
+      const split = splitSourceDetails(allocation.sources, allocation.qty - qty);
+      removed.push({ allocation, qty, sources: split.removed });
+      allocation.qty -= qty;
+      allocation.sources = split.kept;
+      remainingToRemove -= qty;
+      if (allocation.qty === 0) allocations.splice(index, 1);
+    }
+
+    const consumedSources = new Map<string, number>();
+    for (const allocation of allocations) {
+      if (allocation.productNo !== item.productNo) continue;
+      for (const source of allocation.sources) {
+        const key = sourceIdentity(allocation.locationNo, source);
+        consumedSources.set(key, (consumedSources.get(key) ?? 0) + source.availableQty);
+      }
+    }
+
+    const candidates = locations
+      .filter((location) => !location.isDeep)
+      .flatMap((location) => location.groups
+        .filter((group) => group.productNo === item.productNo && group.location.locationType === "rack")
+        .map((group) => ({ location, group })))
+      .sort((left, right) =>
+        left.location.tier - right.location.tier ||
+        left.location.level - right.location.level ||
+        left.location.rackingPosition - right.location.rackingPosition ||
+        left.location.locationNo.localeCompare(right.location.locationNo),
+      );
+
+    let remainingLoose = Math.min(looseQty, item.totalQty -
+      allocations.filter((allocation => allocation.productNo === item.productNo))
+        .reduce((sum, allocation) => sum + allocation.qty, 0));
+    const appended: PickingAllocation[] = [];
+    for (const { location, group } of candidates) {
+      if (remainingLoose <= 0) break;
+      const availableSources = group.sources.flatMap((source) => {
+        const consumed = consumedSources.get(sourceIdentity(group.locationNo, source)) ?? 0;
+        const availableQty = Math.max(0, source.availableQty - consumed);
+        return availableQty > 0 ? [{ ...source, availableQty }] : [];
+      });
+      let candidateQty = Math.min(
+        remainingLoose,
+        availableSources.reduce((sum, source) => sum + source.availableQty, 0),
+      );
+      if (candidateQty <= 0) continue;
+
+      const shipmentDemands = item.byShipment;
+      for (const shipment of shipmentDemands) {
+        if (candidateQty <= 0) break;
+        const alreadyAllocated = allocations.concat(appended)
+          .filter((allocation) =>
+            allocation.productNo === item.productNo &&
+            allocation.contactOrderNo === shipment.contactOrderNo,
+          )
+          .reduce((sum, allocation) => sum + allocation.qty, 0);
+        const shipmentQty = Math.min(
+          candidateQty,
+          Math.max(0, shipment.qty - alreadyAllocated),
+        );
+        if (shipmentQty <= 0) continue;
+
+        let sourceNeed = shipmentQty;
+        const sourceParts: PickingAllocation["sources"] = [];
+        for (const source of availableSources) {
+          if (sourceNeed <= 0) break;
+          const qty = Math.min(source.availableQty, sourceNeed);
+          if (qty <= 0) continue;
+          sourceParts.push({ ...source, availableQty: qty });
+          source.availableQty -= qty;
+          sourceNeed -= qty;
+          consumedSources.set(
+            sourceIdentity(group.locationNo, source),
+            (consumedSources.get(sourceIdentity(group.locationNo, source)) ?? 0) + qty,
+          );
+        }
+        const allocatedQty = shipmentQty - sourceNeed;
+        if (allocatedQty <= 0) continue;
+        appended.push({
+          contactOrderNo: shipment.contactOrderNo,
+          productNo: group.productNo,
+          productName: group.productName,
+          locationNo: group.locationNo,
+          location: group.location,
+          qty: allocatedQty,
+          sources: sourceParts,
+        });
+        candidateQty -= allocatedQty;
+        remainingLoose -= allocatedQty;
+      }
+    }
+
+    allocations.push(...appended);
+    if (remainingToRemove > 0) continue;
+    let restoreQty = Math.max(0, removeQty - appended.reduce((sum, allocation) => sum + allocation.qty, 0));
+    for (const entry of removed) {
+      if (restoreQty <= 0) break;
+      const qty = Math.min(entry.qty, restoreQty);
+      if (qty <= 0) continue;
+      allocations.push({
+        ...entry.allocation,
+        qty,
+        sources: splitSourceDetails(entry.sources, qty).kept,
+      });
+      restoreQty -= qty;
+    }
+  }
+}
+
 function buildResult(
   mainPairIndex: number,
   demand: DemandItem[],
   evaluation: CandidateEvaluation,
+  allLocations: LocationCandidate[],
 ): ExactPickingResult {
   const allocations: PickingAllocation[] = [];
   const allocatedByProduct = new Map<string, number>();
@@ -374,6 +538,8 @@ function buildResult(
         shipmentRemaining -= shipmentQty;
       }
   }
+
+  prioritizeRackLooseRemainder(allocations, demand, allLocations);
 
   const demandGaps = demand.map((item) => {
     const allocated = allocations
@@ -1182,7 +1348,7 @@ export function solveExactPicking(
     ...new Map(selectedLocations.map((location) => [location.locationNo, location])).values(),
   ];
   const evaluation = evaluateLocations(uniqueSelectedLocations, demand);
-  const result = buildResult(input.mainPairIndex, demand, evaluation);
+  const result = buildResult(input.mainPairIndex, demand, evaluation, locations);
   const resultBuildMs = performance.now() - resultBuildStartedAt;
   onProfile?.({
     mainPairIndex: input.mainPairIndex,
