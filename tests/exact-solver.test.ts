@@ -128,7 +128,7 @@ test("front locations are consumed before Deep locations", () => {
   assert.deepEqual(result.selectedLocations, ["NL-01-01"]);
 });
 
-test("Deep stock is limited to full-pallet multiples when front stock exists nearby", () => {
+test("Deep loose remainder is allowed after nearby front stock is exhausted", () => {
   const front = stock("SKU-A", "NL-02-01", "NL", 4);
   const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
   deep.location.isDeep = true;
@@ -139,8 +139,8 @@ test("Deep stock is limited to full-pallet multiples when front stock exists nea
     stockGroups: [front, deep],
     demand: [demand("SKU-A", 40)],
   });
-  assert.equal(result.allocatedQty, 36);
-  assert.equal(result.allocations.find((item) => item.locationNo.endsWith("D"))?.qty, 32);
+  assert.equal(result.allocatedQty, 40);
+  assert.equal(result.allocations.find((item) => item.locationNo.endsWith("D"))?.qty, 36);
 });
 
 test("Deep loose remainder is allowed when no front stock exists in nearby zone pairs", () => {
