@@ -25,7 +25,7 @@ const PICKING_LOCATION_ROUTE = [
   "LN", "KN", "JN", "IN", "HN", "GN", "FN", "EN", "DN",
 ] as const;
 
-const PICKING_LOCATION_ROUTE_ORDER = new Map(
+const PICKING_LOCATION_ROUTE_ORDER = new Map<string, number>(
   PICKING_LOCATION_ROUTE.map((zone, index) => [zone, index]),
 );
 
