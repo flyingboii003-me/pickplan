@@ -172,7 +172,7 @@ test("DN is included in the ninth main cluster", () => {
   assert.ok(result.clusterZones.includes("DN"));
 });
 
-test("three required SKUs in the main cluster stop stock search expansion", () => {
+test("a SKU with insufficient main-cluster stock expands independently of other SKUs", () => {
   const result = solveExactPicking({
     mainPairIndex: 1,
     stockGroups: [
@@ -189,10 +189,10 @@ test("three required SKUs in the main cluster stop stock search expansion", () =
     ],
   });
 
-  assert.equal(result.allocatedQty, 15);
-  assert.equal(result.isComplete, false);
-  assert.equal(result.demandGaps.find((gap) => gap.productNo === "SKU-D")?.shortageQty, 5);
-  assert.equal(result.selectedLocations.includes("NO-01-01"), false);
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.isComplete, true);
+  assert.equal(result.demandGaps.find((gap) => gap.productNo === "SKU-D")?.shortageQty, 0);
+  assert.equal(result.selectedLocations.includes("NO-01-01"), true);
 });
 
 test("main cluster stock prevents unnecessary use of farther locations", () => {

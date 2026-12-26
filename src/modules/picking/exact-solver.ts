@@ -11,7 +11,6 @@ import {
   compareAllocationTieBreak,
   getLocationPairIndex,
   getZoneCluster,
-  shouldExpandZoneSearch,
 } from "./optimization-rules";
 
 export interface ExactPickingInput {
@@ -1073,25 +1072,11 @@ export function solveExactPicking(
 
   const totalDemandQty = demand.reduce((sum, item) => sum + item.totalQty, 0);
   const requiredProducts = new Set(demand.map((item) => item.productNo));
-  const distinctRequiredSkusWithStock = new Set(
-    input.stockGroups
-      .filter((group) =>
-        getLocationTier(group.location, input.mainPairIndex) === 0 &&
-        requiredProducts.has(group.productNo) &&
-        Number.isFinite(group.availableQty) &&
-        group.availableQty > 0 &&
-        (!group.location.isDeep ||
-          (Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0))
-      )
-      .map((group) => group.productNo),
-  ).size;
-  const shouldExpand = shouldExpandZoneSearch(distinctRequiredSkusWithStock);
-
   const locations = buildLocationCandidates(
     input.stockGroups,
     input.mainPairIndex,
     requiredProducts,
-  ).filter((location) => shouldExpand || location.tier === 0);
+  );
   const preprocessingMs = performance.now() - pairStartedAt;
   const selectedLocations: LocationCandidate[] = [];
   const rackAllocatedByProduct = new Map<string, number>();
@@ -1147,10 +1132,13 @@ export function solveExactPicking(
                 : group.location.locationType === "rack",
             ),
           );
-      if (phaseLocations.length === 0) continue;
+      const relevantPhaseLocations = phaseLocations.filter((location) =>
+        remainingDemand.some((item) => location.stocks.has(item.productNo))
+      );
+      if (relevantPhaseLocations.length === 0) continue;
 
       const tierStock = new Map<string, number>();
-      for (const location of phaseLocations) {
+      for (const location of relevantPhaseLocations) {
         for (const [productNo, qty] of location.stocks) {
           tierStock.set(productNo, (tierStock.get(productNo) ?? 0) + qty);
         }
@@ -1159,10 +1147,10 @@ export function solveExactPicking(
       const tierTargets = remainingDemand
         .map((item) => {
           const availableQty = tierStock.get(item.productNo) ?? 0;
-          const canTakeLoose = phaseLocations.some((location) =>
+          const canTakeLoose = relevantPhaseLocations.some((location) =>
             location.looseAllowedProducts.has(item.productNo)
           );
-          const upp = phaseLocations
+          const upp = relevantPhaseLocations
             .flatMap((location) => location.groups)
             .find((group) => group.productNo === item.productNo)?.skuUnitQty;
           const targetQty = canTakeLoose
@@ -1178,20 +1166,20 @@ export function solveExactPicking(
         .filter((item) => item.totalQty > 0);
       if (tierTargets.length === 0) continue;
 
-      tierProfile.candidateLocations += phaseLocations.length;
+      tierProfile.candidateLocations += relevantPhaseLocations.length;
       for (const item of remainingDemand) {
         const profileIndex = demand.findIndex(
           (demandItem) => demandItem.productNo === item.productNo,
         );
         if (profileIndex < 0) continue;
-        tierProfile.candidateLocationsPerSku[profileIndex] += phaseLocations.reduce(
+        tierProfile.candidateLocationsPerSku[profileIndex] += relevantPhaseLocations.reduce(
           (count, location) => count + (location.stocks.has(item.productNo) ? 1 : 0),
           0,
         );
       }
 
       const selectedPhaseLocations = findMinimumCoveringLocations(
-        phaseLocations,
+        relevantPhaseLocations,
         tierTargets,
         tierProfile,
         onProgress,
