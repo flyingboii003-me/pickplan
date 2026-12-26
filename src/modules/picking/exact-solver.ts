@@ -820,7 +820,9 @@ export function solveExactPicking(
         getLocationTier(group.location, input.mainPairIndex) === 0 &&
         requiredProducts.has(group.productNo) &&
         Number.isFinite(group.availableQty) &&
-        group.availableQty > 0
+        group.availableQty > 0 &&
+        (!group.location.isDeep ||
+          (Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0))
       )
       .map((group) => group.productNo),
   ).size;
@@ -1003,7 +1005,9 @@ function getClusterCoverage(
     if (
       getLocationTier(group.location, mainPairIndex) === 0 &&
       Number.isFinite(group.availableQty) &&
-      group.availableQty > 0
+      group.availableQty > 0 &&
+      (!group.location.isDeep ||
+        (Number.isInteger(group.skuUnitQty) && (group.skuUnitQty ?? 0) > 0))
     ) {
       stockByProduct.set(
         group.productNo,
