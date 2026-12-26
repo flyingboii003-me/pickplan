@@ -38,6 +38,7 @@ interface LocationCandidate {
   level: number;
   rackingPosition: number;
   isDeep: boolean;
+  looseAllowedProducts: Set<string>;
   stocks: Map<string, number>;
   groups: EligibleStockGroup[];
 }
@@ -108,6 +109,7 @@ function buildLocationCandidates(
         level: getLocationLevel(group.location),
         rackingPosition: getLocationPosition(group.location),
         isDeep: group.location.isDeep,
+        looseAllowedProducts: new Set(),
         stocks: new Map(),
         groups: [],
       };
@@ -135,7 +137,7 @@ function limitDeepGroupQty(
   demandQty: number,
   allStockGroups: EligibleStockGroup[],
   consumedFrontLocations: Set<string>,
-): EligibleStockGroup | null {
+): { group: EligibleStockGroup; allowLoose: boolean } | null {
   const upp = group.skuUnitQty;
   if (!Number.isInteger(upp) || (upp ?? 0) <= 0) return null;
 
@@ -170,7 +172,10 @@ function limitDeepGroupQty(
     sourceRemaining -= qty;
     return qty > 0 ? [{ ...source, availableQty: qty }] : [];
   });
-  return { ...group, availableQty: allowedQty, sources };
+  return {
+    group: { ...group, availableQty: allowedQty, sources },
+    allowLoose: !hasNearbyFrontStock,
+  };
 }
 
 function buildDeepLocationCandidates(
@@ -181,6 +186,7 @@ function buildDeepLocationCandidates(
 ): LocationCandidate[] {
   const demandByProduct = new Map(demand.map((item) => [item.productNo, item.totalQty]));
   return locations.flatMap((location) => {
+    const looseAllowedProducts = new Set<string>();
     const groups = location.groups.flatMap((group) => {
       const limited = limitDeepGroupQty(
         group,
@@ -188,14 +194,16 @@ function buildDeepLocationCandidates(
         stockGroups,
         consumedFrontLocations,
       );
-      return limited ? [limited] : [];
+      if (!limited) return [];
+      if (limited.allowLoose) looseAllowedProducts.add(group.productNo);
+      return [limited.group];
     });
     if (groups.length === 0) return [];
     const stocks = new Map<string, number>();
     for (const group of groups) {
       stocks.set(group.productNo, (stocks.get(group.productNo) ?? 0) + group.availableQty);
     }
-    return [{ ...location, groups, stocks }];
+    return [{ ...location, groups, stocks, looseAllowedProducts }];
   });
 }
 
@@ -290,7 +298,12 @@ function buildResult(
         (allocatedByProduct.get(group.productNo) ?? 0);
       if (remainingDemand <= 0) continue;
 
-      const qty = Math.min(group.availableQty, remainingDemand);
+      const qty = location.isDeep && !location.looseAllowedProducts.has(group.productNo)
+        ? Math.min(
+            group.availableQty,
+            Math.floor(remainingDemand / (group.skuUnitQty ?? 1)) * (group.skuUnitQty ?? 1),
+          )
+        : Math.min(group.availableQty, remainingDemand);
       if (qty <= 0) continue;
       allocatedByProduct.set(
         group.productNo,
@@ -889,10 +902,24 @@ export function solveExactPicking(
       }
 
       const tierTargets = remainingDemand
-        .map((item) => ({
-          ...item,
-          totalQty: Math.min(item.totalQty, tierStock.get(item.productNo) ?? 0),
-        }))
+        .map((item) => {
+          const availableQty = tierStock.get(item.productNo) ?? 0;
+          const canTakeLoose = phaseLocations.some((location) =>
+            location.looseAllowedProducts.has(item.productNo)
+          );
+          const upp = phaseLocations
+            .flatMap((location) => location.groups)
+            .find((group) => group.productNo === item.productNo)?.skuUnitQty;
+          const targetQty = canTakeLoose
+            ? Math.min(item.totalQty, availableQty)
+            : Number.isInteger(upp) && (upp ?? 0) > 0
+              ? Math.min(
+                  Math.floor(item.totalQty / upp!) * upp!,
+                  availableQty,
+                )
+              : Math.min(item.totalQty, availableQty);
+          return { ...item, totalQty: targetQty };
+        })
         .filter((item) => item.totalQty > 0);
       if (tierTargets.length === 0) continue;
 
