@@ -178,10 +178,10 @@ test("Double Deep loose picking stays blocked while rack stock remains below a f
   const result = solveExactPicking({
     mainPairIndex: 3,
     stockGroups: [deep, front],
-    demand: [demand("SKU-A", 70)],
+    demand: [demand("SKU-A", 75)],
   });
 
-  assert.equal(result.allocatedQty, 65);
+  assert.equal(result.allocatedQty, 70);
   assert.equal(result.demandGaps[0].shortageQty, 5);
   assert.equal(result.allocations.some((allocation) => allocation.locationNo === "NP-28-1D"), false);
 });
