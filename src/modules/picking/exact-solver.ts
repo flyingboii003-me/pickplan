@@ -441,6 +441,8 @@ function findMinimumCoveringLocationsSingleSku(
 
   profile.visitedNodes += 1;
   const initialVisitedNodes = profile.visitedNodes;
+  let minimumLocationCount = 0;
+  let cumulativeQty = 0;
   const budgetExceeded = () =>
     profile.visitedNodes - initialVisitedNodes >= MAX_EXACT_SEARCH_NODES ||
     performance.now() - startedAt >= MAX_EXACT_SEARCH_MS;
@@ -455,8 +457,6 @@ function findMinimumCoveringLocationsSingleSku(
     return [];
   }
 
-  let minimumLocationCount = 0;
-  let cumulativeQty = 0;
   for (const candidate of candidates) {
     minimumLocationCount += 1;
     cumulativeQty += candidate.stocks.get(demand.productNo) ?? 0;
