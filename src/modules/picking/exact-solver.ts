@@ -440,6 +440,16 @@ function findMinimumCoveringLocationsSingleSku(
     );
 
   profile.visitedNodes += 1;
+  const initialVisitedNodes = profile.visitedNodes;
+  const budgetExceeded = () =>
+    profile.visitedNodes - initialVisitedNodes >= MAX_EXACT_SEARCH_NODES ||
+    performance.now() - startedAt >= MAX_EXACT_SEARCH_MS;
+  const returnFeasibleFallback = () => {
+    profile.searchBudgetReached = true;
+    profile.searchMs += performance.now() - startedAt;
+    return candidates.slice(0, minimumLocationCount);
+  };
+
   if (candidates.length === 0) {
     profile.searchMs += performance.now() - startedAt;
     return [];
@@ -464,7 +474,9 @@ function findMinimumCoveringLocationsSingleSku(
   let selectedLevel: number | null = null;
   for (const level of levels) {
     const eligible = candidates.filter((item) => item.level >= level);
-    const feasible = eligible.some((forced) => {
+    let feasible = false;
+    for (const forced of eligible) {
+      if (budgetExceeded()) return returnFeasibleFallback();
       const bestOtherQty = eligible
         .filter((item) => item !== forced)
         .slice()
@@ -475,8 +487,11 @@ function findMinimumCoveringLocationsSingleSku(
         .slice(0, minimumLocationCount - 1)
         .reduce((sum, item) => sum + (item.stocks.get(demand.productNo) ?? 0), 0);
       profile.visitedNodes += 1;
-      return (forced.stocks.get(demand.productNo) ?? 0) + bestOtherQty >= targetQty;
-    });
+      if ((forced.stocks.get(demand.productNo) ?? 0) + bestOtherQty >= targetQty) {
+        feasible = true;
+        break;
+      }
+    }
     if (feasible) {
       selectedLevel = level;
       break;
@@ -499,6 +514,7 @@ function findMinimumCoveringLocationsSingleSku(
   let bestForcedLocations: LocationCandidate[] = [];
 
   for (const position of positions) {
+    if (budgetExceeded()) return returnFeasibleFallback();
     const eligible = candidates.filter(
       (item) => item.level >= selectedLevel! && item.rackingPosition >= position,
     );
@@ -513,6 +529,7 @@ function findMinimumCoveringLocationsSingleSku(
     let bestPairQty = -1;
     for (const positionForced of positionCandidates) {
       for (const levelForced of levelCandidates) {
+        if (budgetExceeded()) return returnFeasibleFallback();
         const forced = positionForced === levelForced
           ? [positionForced]
           : [positionForced, levelForced];
