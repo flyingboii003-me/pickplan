@@ -4,7 +4,6 @@ import {
   Package,
   History,
   ListChecks,
-  Route,
   type LucideIcon,
 } from "lucide-react";
 
@@ -41,18 +40,10 @@ export const navigation: NavGroup[] = [
         icon: ListChecks,
       },
       {
-        title: "Rekomendasi Picking",
-        href: "/rekomendasi",
-        icon: Route,
-        badge: "Fase 3",
-        disabled: true,
-      },
-      {
         title: "Review & PDF",
         href: "/review",
         icon: ClipboardCheck,
         badge: "Fase 4",
-        disabled: true,
       },
     ],
   },

@@ -173,3 +173,32 @@ input[type="radio"] {
     border-bottom-width: 0;
   }
 }
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .picking-print-table thead {
+    display: table-header-group;
+  }
+
+  .picking-print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

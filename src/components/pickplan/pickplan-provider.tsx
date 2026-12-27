@@ -1,8 +1,17 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedImportRow } from "@/modules/import";
 import { buildEligibleStockGroups, type StockProcessingResult } from "@/modules/inventory";
+import {
+  createReviewDraftRows,
+  getNextReviewRowCounter,
+  isReviewDraftModified,
+  readPersistedReviewState,
+  writePersistedReviewState,
+  type ReviewAllocationRow,
+  type SavedReviewSnapshot,
+} from "@/modules/picking";
 import {
   aggregateShipmentDemand,
   groupOutboundShipments,
@@ -32,6 +41,9 @@ interface PickplanContextValue {
   selectedShipments: ShipmentSummary[];
   selectionValidation: ShipmentSelectionValidation;
   aggregatedDemand: AggregatedSkuDemand[];
+  savedReviewSnapshot: SavedReviewSnapshot | null;
+  reviewDraftRows: ReviewAllocationRow[];
+  isReviewDirty: boolean;
   setWmsData: (
     rows: IndexedImportRow<WmsInventoryRow>[],
     validation: DatasetValidationResult | null,
@@ -43,6 +55,16 @@ interface PickplanContextValue {
   setShipmentMode: (mode: ShipmentMode) => void;
   toggleOrderNo: (contactOrderNo: string) => void;
   clearSelectedShipments: () => void;
+  saveRecommendationForReview: (
+    snapshot: Omit<SavedReviewSnapshot, "savedAt">,
+  ) => void;
+  setReviewDraftRows: (
+    updater:
+      | ReviewAllocationRow[]
+      | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
+  ) => void;
+  resetReviewDraft: () => void;
+  nextReviewRowId: () => string;
 }
 
 const PickplanContext = createContext<PickplanContextValue | null>(null);
@@ -56,6 +78,38 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     useState<DatasetValidationResult | null>(null);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
   const [selectedOrderNos, setSelectedOrderNos] = useState<string[]>([]);
+  const [savedReviewSnapshot, setSavedReviewSnapshot] =
+    useState<SavedReviewSnapshot | null>(null);
+  const [reviewDraftRows, setReviewDraftRowsState] = useState<ReviewAllocationRow[]>([]);
+  const rowIdCounterRef = useRef(0);
+  const hasHydratedReviewRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const persisted = readPersistedReviewState();
+    hasHydratedReviewRef.current = true;
+    if (!persisted || !active) return;
+
+    rowIdCounterRef.current = getNextReviewRowCounter(persisted.reviewDraftRows);
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setSavedReviewSnapshot(persisted.savedReviewSnapshot);
+      setReviewDraftRowsState(persisted.reviewDraftRows);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasHydratedReviewRef.current || !savedReviewSnapshot) return;
+    writePersistedReviewState({
+      version: 1,
+      savedReviewSnapshot,
+      reviewDraftRows,
+    });
+  }, [savedReviewSnapshot, reviewDraftRows]);
 
   function setWmsData(
     rows: IndexedImportRow<WmsInventoryRow>[],
@@ -99,6 +153,62 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   function clearSelectedShipments() {
     setSelectedOrderNos([]);
   }
+
+  function saveRecommendationForReview(
+    snapshotInput: Omit<SavedReviewSnapshot, "savedAt">,
+  ) {
+    const clonedSnapshot: SavedReviewSnapshot = {
+      ...snapshotInput,
+      savedAt: new Date().toISOString(),
+      selectedOrderNos: [...snapshotInput.selectedOrderNos],
+      demandSnapshot: snapshotInput.demandSnapshot.map((item) => ({
+        ...item,
+        byShipment: item.byShipment.map((part) => ({ ...part })),
+      })),
+      eligibleGroupsSnapshot: snapshotInput.eligibleGroupsSnapshot.map((group) => ({
+        ...group,
+        sources: group.sources.map((source) => ({ ...source })),
+      })),
+    };
+    const initialRows = createReviewDraftRows(
+      clonedSnapshot.recommendation.recommendation.allocations,
+    );
+    rowIdCounterRef.current = initialRows.length;
+    setSavedReviewSnapshot(clonedSnapshot);
+    setReviewDraftRowsState(initialRows);
+  }
+
+  function setReviewDraftRows(
+    updater:
+      | ReviewAllocationRow[]
+      | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
+  ) {
+    setReviewDraftRowsState((prev) =>
+      typeof updater === "function" ? updater(prev) : updater,
+    );
+  }
+
+  function resetReviewDraft() {
+    if (!savedReviewSnapshot) return;
+    const initialRows = createReviewDraftRows(
+      savedReviewSnapshot.recommendation.recommendation.allocations,
+    );
+    rowIdCounterRef.current = initialRows.length;
+    setReviewDraftRowsState(initialRows);
+  }
+
+  function nextReviewRowId(): string {
+    rowIdCounterRef.current += 1;
+    return `review-row-custom-${rowIdCounterRef.current}`;
+  }
+
+  const isReviewDirty = useMemo(() => {
+    if (!savedReviewSnapshot) return false;
+    return isReviewDraftModified(
+      reviewDraftRows,
+      savedReviewSnapshot.recommendation.recommendation.allocations,
+    );
+  }, [reviewDraftRows, savedReviewSnapshot]);
 
   const crossValidation = useMemo(() => {
     if (
@@ -160,11 +270,18 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         selectedShipments,
         selectionValidation,
         aggregatedDemand,
+        savedReviewSnapshot,
+        reviewDraftRows,
+        isReviewDirty,
         setWmsData,
         setOutboundData,
         setShipmentMode,
         toggleOrderNo,
         clearSelectedShipments,
+        saveRecommendationForReview,
+        setReviewDraftRows,
+        resetReviewDraft,
+        nextReviewRowId,
       }}
     >
       {children}

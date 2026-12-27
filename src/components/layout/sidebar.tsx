@@ -105,7 +105,7 @@ export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col border-r border-sidebar-border bg-sidebar transition-all duration-200",
+          "fixed inset-y-0 left-0 z-50 flex flex-col border-r border-sidebar-border bg-sidebar transition-all duration-200 print:hidden",
           "lg:relative lg:z-auto",
           isCollapsed ? "w-[60px]" : "w-[252px]",
           isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",

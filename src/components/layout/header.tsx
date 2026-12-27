@@ -46,7 +46,7 @@ export function Header({ isCollapsed, onOpenMobile, onToggleCollapse }: HeaderPr
     "flex h-9 w-9 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-card transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border/80 bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 lg:px-5">
+    <header className="sticky top-0 z-30 border-b border-border/80 bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 lg:px-5 print:hidden">
       <div className="flex h-[68px] items-center gap-3">
         <button
           type="button"
