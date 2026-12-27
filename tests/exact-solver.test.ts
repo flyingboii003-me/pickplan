@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { EligibleStockGroup } from "../src/types";
-import { solveExactPicking, solveGlobalExactPicking } from "../src/modules/picking/exact-solver";
+import {
+  solveExactPicking,
+  solveGlobalExactPicking,
+  type ExactPickingPairProfile,
+} from "../src/modules/picking/exact-solver";
 import type { AggregatedSkuDemand } from "../src/modules/shipment/shipment-planner";
 
 function stock(
@@ -143,6 +147,88 @@ test("Deep loose remainder is allowed after nearby front stock is exhausted", ()
   assert.equal(result.allocations.find((item) => item.locationNo.endsWith("D"))?.qty, 36);
 });
 
+test("Double Deep can supply below-UPP loose quantity when it is the only stock location", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep],
+    demand: [demand("SKU-A", 3)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 3);
+  assert.deepEqual(
+    result.allocations.map((allocation) => [allocation.locationNo, allocation.qty]),
+    [["NP-28-1D", 3]],
+  );
+});
+
+test("Double Deep supplies only the remaining loose quantity after all rack stock is used", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+  const front = stock("SKU-A", "NO-01-01", "NO", 70);
+  front.skuUnitQty = 65;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep, front],
+    demand: [demand("SKU-A", 75)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 75);
+  assert.equal(result.allocations.find((allocation) => allocation.locationNo === "NO-01-01")?.qty, 70);
+  assert.equal(result.allocations.find((allocation) => allocation.locationNo === "NP-28-1D")?.qty, 5);
+});
+
+test("Double Deep is not used while unselected rack stock remains", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+  const front = stock("SKU-A", "NO-01-01", "NO", 70);
+  front.skuUnitQty = 65;
+  const otherFront = stock("SKU-A", "NQ-01-01", "NQ", 5);
+  otherFront.skuUnitQty = 65;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep, front, otherFront],
+    demand: [demand("SKU-A", 75)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 75);
+  assert.equal(result.allocations.some((allocation) => allocation.locationNo === "NP-28-1D"), false);
+});
+
+test("Double Deep loose picking waits until rack stock in farther tiers is consumed", () => {
+  const deep = stock("SKU-A", "NP-28-1D", "NP", 10);
+  deep.location.isDeep = true;
+  deep.location.isDoubleDeep = true;
+  deep.skuUnitQty = 65;
+  const fartherFront = stock("SKU-A", "NS-01-01", "NS", 2);
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [deep, fartherFront],
+    demand: [demand("SKU-A", 3)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 3);
+  assert.deepEqual(
+    result.allocations.map((allocation) => [allocation.locationNo, allocation.qty]),
+    [["NS-01-01", 2], ["NP-28-1D", 1]],
+  );
+});
+
 test("Deep loose remainder is allowed when no front stock exists in nearby zone pairs", () => {
   const deep = stock("SKU-A", "NL-01-01D", "NL", 64);
   deep.location.isDeep = true;
@@ -168,7 +254,7 @@ test("DN is included in the ninth main cluster", () => {
   assert.ok(result.clusterZones.includes("DN"));
 });
 
-test("three required SKUs in the main cluster stop stock search expansion", () => {
+test("a SKU with insufficient main-cluster stock expands independently of other SKUs", () => {
   const result = solveExactPicking({
     mainPairIndex: 1,
     stockGroups: [
@@ -185,10 +271,10 @@ test("three required SKUs in the main cluster stop stock search expansion", () =
     ],
   });
 
-  assert.equal(result.allocatedQty, 15);
-  assert.equal(result.isComplete, false);
-  assert.equal(result.demandGaps.find((gap) => gap.productNo === "SKU-D")?.shortageQty, 5);
-  assert.equal(result.selectedLocations.includes("NO-01-01"), false);
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.isComplete, true);
+  assert.equal(result.demandGaps.find((gap) => gap.productNo === "SKU-D")?.shortageQty, 0);
+  assert.equal(result.selectedLocations.includes("NO-01-01"), true);
 });
 
 test("main cluster stock prevents unnecessary use of farther locations", () => {
@@ -521,3 +607,64 @@ test("loose Staging remainder is blocked while any relevant rack stock remains",
   assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
   assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
 });
+
+test("single-SKU tie-break search respects its budget and keeps a complete result", () => {
+  const stockGroups: EligibleStockGroup[] = Array.from({ length: 3000 }, (_, index) =>
+    stock(
+      "SKU-A",
+      `NK-${String(index + 1).padStart(4, "0")}-01`,
+      "NK",
+      1,
+      1,
+      index + 1,
+    ),
+  );
+
+  const profiles: ExactPickingPairProfile[] = [];
+  const result = solveExactPicking(
+    {
+      mainPairIndex: 1,
+      stockGroups,
+      demand: [demand("SKU-A", 1500)],
+    },
+    undefined,
+    (nextProfile) => {
+      profiles.push(nextProfile);
+    },
+  );
+
+  const profile = profiles[0];
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 1500);
+  assert.equal(result.locationCount, 1500);
+  assert.ok(profile);
+  assert.equal(profile.tiers[0].searchBudgetReached, true);
+  assert.ok(profile.tiers[0].visitedNodes <= 25_000);
+});
+
+test("UPP loose remainder is reassigned to the lowest available rack level", () => {
+  const levelFour = { ...stock("SKU-A", "NO-29-4", "NO", 30, 4, 29), skuUnitQty: 30 };
+  const levelTwo = { ...stock("SKU-A", "NO-30-2", "NO", 30, 2, 30), skuUnitQty: 30 };
+  const levelOne = { ...stock("SKU-A", "NO-31-1", "NO", 4, 1, 31), skuUnitQty: 30 };
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [levelFour, levelTwo, levelOne],
+    demand: [demand("SKU-A", 64)],
+  });
+
+  assert.equal(result.allocatedQty, 64);
+  assert.equal(result.isComplete, true);
+  assert.deepEqual(
+    result.allocations.map((allocation) => [allocation.locationNo, allocation.qty]),
+    [["NO-30-2", 30], ["NO-29-4", 30], ["NO-31-1", 4]],
+  );
+  assert.equal(
+    result.allocations.reduce(
+      (sum, allocation) => sum + allocation.sources.reduce((sourceSum, source) => sourceSum + source.availableQty, 0),
+      0,
+    ),
+    64,
+  );
+});
+

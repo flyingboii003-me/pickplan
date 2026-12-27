@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Search } from "lucide-react";
+import { InfoTooltip } from "@/components/ui";
 import {
   Badge,
   Button,
@@ -19,8 +20,18 @@ import type {
 } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
+const PICKING_LOCATION_ROUTE = [
+  "NK", "NL", "NM", "NN", "NO", "NP", "NQ", "NR", "NS", "NT",
+  "LN", "KN", "JN", "IN", "HN", "GN", "FN", "EN", "DN",
+] as const;
+
+const PICKING_LOCATION_ROUTE_ORDER = new Map<string, number>(
+  PICKING_LOCATION_ROUTE.map((zone, index) => [zone, index]),
+);
+
 export function ShipmentSelector() {
   const {
+    wmsRows,
     shipments,
     stockResult,
     shipmentMode,
@@ -32,6 +43,22 @@ export function ShipmentSelector() {
     toggleOrderNo,
     clearSelectedShipments,
   } = usePickplan();
+
+  const productNameByNo = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const row of wmsRows) {
+      const productNo = row.data.productNo.trim();
+      const productName = row.data.productName.trim();
+      if (productNo && productName && !names.has(productNo)) {
+        names.set(productNo, productName);
+      }
+    }
+    return names;
+  }, [wmsRows]);
+
+  function getProductName(productNo: string): string {
+    return productNameByNo.get(productNo) ?? "Nama barang tidak tersedia";
+  }
 
   const [query, setQuery] = useState("");
   const [generatedRecommendation, setGeneratedRecommendation] = useState<{
@@ -59,6 +86,41 @@ export function ShipmentSelector() {
     generatedRecommendation?.key === recommendationKey
       ? generatedRecommendation.result
       : null;
+
+  const sortedAllocations = useMemo(() => {
+    if (!recommendation) return [];
+
+    return recommendation.recommendation.allocations
+      .map((allocation, index) => ({ allocation, index }))
+      .sort((a, b) => {
+        const zoneOrderA =
+          PICKING_LOCATION_ROUTE_ORDER.get(a.allocation.location.zone) ??
+          Number.MAX_SAFE_INTEGER;
+        const zoneOrderB =
+          PICKING_LOCATION_ROUTE_ORDER.get(b.allocation.location.zone) ??
+          Number.MAX_SAFE_INTEGER;
+
+        if (zoneOrderA !== zoneOrderB) return zoneOrderA - zoneOrderB;
+
+        const positionA =
+          a.allocation.location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+        const positionB =
+          b.allocation.location.rackingPosition ?? Number.MAX_SAFE_INTEGER;
+        if (positionA !== positionB) return positionA - positionB;
+
+        const levelA = a.allocation.location.level ?? Number.MAX_SAFE_INTEGER;
+        const levelB = b.allocation.location.level ?? Number.MAX_SAFE_INTEGER;
+        if (levelA !== levelB) return levelA - levelB;
+
+        const locationOrder = a.allocation.locationNo.localeCompare(
+          b.allocation.locationNo,
+          undefined,
+          { numeric: true },
+        );
+        return locationOrder || a.index - b.index;
+      })
+      .map(({ allocation }) => allocation);
+  }, [recommendation]);
 
   function generateRecommendation() {
     if (
@@ -369,7 +431,7 @@ export function ShipmentSelector() {
               <table className="data-table w-full border-collapse text-left text-xs">
                 <thead className="border-b border-border bg-muted/60 text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2">Product No</th>
+                    <th className="px-3 py-2">Part Number / Nama Barang</th>
                     <th className="px-3 py-2 text-right">Total Karton</th>
                     <th className="px-3 py-2">Rincian Contact Order No</th>
                   </tr>
@@ -377,7 +439,10 @@ export function ShipmentSelector() {
                 <tbody className="divide-y divide-border bg-card">
                   {aggregatedDemand.map((item) => (
                     <tr key={item.productNo} className="hover:bg-muted/30">
-                      <td className="px-3 py-2 font-mono font-medium">{item.productNo}</td>
+                      <td className="px-3 py-2">
+                        <div className="font-mono font-medium text-foreground">{item.productNo}</div>
+                        <div className="mt-0.5 text-muted-foreground">{getProductName(item.productNo)}</div>
+                      </td>
                       <td className="px-3 py-2 text-right font-mono">{item.totalQty}</td>
                       <td className="px-3 py-2 text-muted-foreground">
                         {item.byShipment
@@ -400,7 +465,8 @@ export function ShipmentSelector() {
               <div>
                 <CardTitle>Rekomendasi Picking</CardTitle>
                 <CardDescription>
-                  Main cluster {recommendation.recommendation.mainPairIndex} · Zona{" "}
+                  <InfoTooltip term="Main Cluster" description="Kelompok zona utama yang dipilih solver. Cluster mencakup Pair utama dan zona di sekitarnya untuk mencari kombinasi lokasi picking." />{" "}
+                  {recommendation.recommendation.mainPairIndex} · Zona{" "}
                   {recommendation.recommendation.clusterZones.join(", ")}
                 </CardDescription>
               </div>
@@ -411,25 +477,25 @@ export function ShipmentSelector() {
             <CardContent className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground">Final Score</p>
+                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Final Score" description="Nilai gabungan untuk membandingkan alternatif cluster. Skor mempertimbangkan cakupan kebutuhan, jarak zona, dan efisiensi jumlah lokasi." /></p>
                   <p className="text-lg font-semibold tabular-nums">
                     {(recommendation.score.finalScore * 100).toFixed(2)}%
                   </p>
                 </div>
                 <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground">Coverage</p>
+                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Coverage" description="Ukuran seberapa banyak SKU dan jumlah karton yang dapat dipenuhi oleh cluster." /></p>
                   <p className="text-lg font-semibold tabular-nums">
                     {(recommendation.score.coverageScore * 100).toFixed(2)}%
                   </p>
                 </div>
                 <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground">Lokasi Picking</p>
+                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Lokasi Picking" description="Jumlah lokasi berbeda yang perlu dikunjungi picker untuk mengambil seluruh alokasi." /></p>
                   <p className="text-lg font-semibold tabular-nums">
                     {recommendation.recommendation.locationCount}
                   </p>
                 </div>
                 <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground">Alokasi</p>
+                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Alokasi" description="Jumlah karton yang berhasil dibagikan ke lokasi stok untuk memenuhi kebutuhan shipment." /></p>
                   <p className="text-lg font-semibold tabular-nums">
                     {recommendation.recommendation.allocatedQty.toLocaleString("id-ID")} /{" "}
                     {recommendation.recommendation.totalDemandQty.toLocaleString("id-ID")} karton
@@ -444,7 +510,7 @@ export function ShipmentSelector() {
                     <table className="data-table w-full border-collapse text-left text-xs">
                       <thead className="border-b border-border text-muted-foreground">
                         <tr>
-                          <th className="px-2 py-2">Product No</th>
+                          <th className="px-2 py-2">Part Number / Nama Barang</th>
                           <th className="px-2 py-2 text-right">Kebutuhan</th>
                           <th className="px-2 py-2 text-right">Teralokasi</th>
                           <th className="px-2 py-2 text-right">Kekurangan</th>
@@ -455,7 +521,10 @@ export function ShipmentSelector() {
                           .filter((gap) => gap.shortageQty > 0)
                           .map((gap) => (
                             <tr key={gap.productNo}>
-                              <td className="px-2 py-2 font-mono">{gap.productNo}</td>
+                              <td className="px-2 py-2">
+                                <div className="font-mono">{gap.productNo}</div>
+                                <div className="mt-0.5 text-muted-foreground">{getProductName(gap.productNo)}</div>
+                              </td>
                               <td className="px-2 py-2 text-right tabular-nums">{gap.requiredQty}</td>
                               <td className="px-2 py-2 text-right tabular-nums">{gap.allocatedQty}</td>
                               <td className="px-2 py-2 text-right font-semibold tabular-nums">{gap.shortageQty}</td>
@@ -469,23 +538,26 @@ export function ShipmentSelector() {
 
               <div>
                 <h3 className="mb-2 text-sm font-semibold">Rincian Alokasi</h3>
-                {recommendation.recommendation.allocations.length > 0 ? (
+                {sortedAllocations.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-border">
                     <table className="data-table w-full border-collapse text-left text-xs">
                       <thead className="border-b border-border bg-muted/60 text-muted-foreground">
                         <tr>
                           <th className="px-3 py-2">Contact Order No</th>
-                          <th className="px-3 py-2">Product No</th>
+                          <th className="px-3 py-2">Part Number / Nama Barang</th>
                           <th className="px-3 py-2">Lokasi</th>
                           <th className="px-3 py-2 text-right">Qty</th>
                           <th className="px-3 py-2">Sumber Stok</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border bg-card">
-                        {recommendation.recommendation.allocations.map((allocation, index) => (
+                        {sortedAllocations.map((allocation, index) => (
                           <tr key={`${allocation.contactOrderNo}-${allocation.productNo}-${allocation.locationNo}-${index}`}>
                             <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.contactOrderNo}</td>
-                            <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.productNo}</td>
+                            <td className="px-3 py-2">
+                              <div className="whitespace-nowrap font-mono">{allocation.productNo}</div>
+                              <div className="mt-0.5 min-w-40 text-muted-foreground">{allocation.productName || getProductName(allocation.productNo)}</div>
+                            </td>
                             <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.locationNo}</td>
                             <td className="px-3 py-2 text-right tabular-nums">{allocation.qty}</td>
                             <td className="px-3 py-2 text-muted-foreground">
@@ -520,10 +592,10 @@ export function ShipmentSelector() {
                 <table className="data-table w-full border-collapse text-left text-xs">
                   <thead className="border-b border-border bg-muted/60 text-muted-foreground">
                     <tr>
-                      <th className="px-3 py-2">Pair Index</th>
+                      <th className="px-3 py-2"><InfoTooltip term="Pair Index" description="Nomor pasangan dua zona gudang yang berdekatan. Contohnya Pair 1 adalah zona NK–NL. Setiap Pair menjadi titik acuan untuk membentuk cluster pencarian." /></th>
                       <th className="px-3 py-2 text-right">Lokasi</th>
-                      <th className="px-3 py-2 text-right">Final Score</th>
-                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2 text-right"><InfoTooltip term="Final Score" description="Nilai gabungan untuk membandingkan alternatif cluster. Skor lebih tinggi menunjukkan alternatif yang lebih baik menurut bobot optimasi." /></th>
+                      <th className="px-3 py-2"><InfoTooltip term="Status" description="Menunjukkan apakah seluruh kebutuhan shipment dapat dipenuhi oleh stok yang dialokasikan." /></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border bg-card">
@@ -556,6 +628,13 @@ export function ShipmentSelector() {
             <CardDescription>Baseline waktu dan kompleksitas pencarian untuk sembilan Pair.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
+            {recommendation.profiling.pairProfiles.some((pair) =>
+              pair.tiers.some((tier) => tier.searchBudgetReached),
+            ) && (
+              <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-foreground">
+                Batas pencarian tercapai pada sebagian alternatif. Rekomendasi menggunakan hasil terbaik yang ditemukan; optimalitas seluruh alternatif belum dapat dipastikan.
+              </p>
+            )}
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-lg border border-border px-3 py-2">
                 <p className="text-xs text-muted-foreground">Total Solver</p>
@@ -577,13 +656,13 @@ export function ShipmentSelector() {
                     <th className="px-3 py-2">Pair</th>
                     <th className="px-3 py-2 text-right">Total (ms)</th>
                     <th className="px-3 py-2 text-right">Preprocess (ms)</th>
-                    <th className="px-3 py-2 text-right">Kandidat</th>
-                    <th className="px-3 py-2 text-right">Node</th>
-                    <th className="px-3 py-2 text-right">Max Depth</th>
-                    <th className="px-3 py-2 text-right">Feasible</th>
-                    <th className="px-3 py-2 text-right">Prune Availability</th>
-                    <th className="px-3 py-2 text-right">Prune Lokasi</th>
-                    <th className="px-3 py-2 text-right">Prune Tie-break</th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Kandidat Lokasi" description="Jumlah lokasi yang masuk pertimbangan solver pada Pair dan tier tersebut." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Node Pencarian" description="Satu titik atau keadaan yang diperiksa solver saat mencoba kombinasi lokasi." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Max Depth" description="Kedalaman maksimum proses pencarian kombinasi lokasi yang dicapai pada Pair tersebut." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Feasible Solutions" description="Jumlah solusi yang berhasil memenuhi seluruh kebutuhan SKU pada proses pencarian." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Prune Availability" description="Cabang pencarian yang dihentikan karena total stok yang masih mungkin dipakai tidak cukup untuk memenuhi kebutuhan. Ini mengurangi kombinasi yang tidak mungkin berhasil." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Prune Lokasi" description="Cabang pencarian yang dihentikan karena jumlah lokasi minimum yang diperlukan sudah tidak dapat mengalahkan solusi terbaik yang ditemukan." /></th>
+                    <th className="px-3 py-2 text-right"><InfoTooltip term="Prune Tie-break" description="Cabang pencarian dihentikan karena tidak mungkin mengalahkan solusi terbaik pada aturan pemecah seri, seperti level rak dan posisi rak." /></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border bg-card">
