@@ -594,6 +594,7 @@ export function ShipmentSelector() {
                     <tr>
                       <th className="px-3 py-2"><InfoTooltip term="Pair Index" description="Nomor pasangan dua zona gudang yang berdekatan. Contohnya Pair 1 adalah zona NK–NL. Setiap Pair menjadi titik acuan untuk membentuk cluster pencarian." /></th>
                       <th className="px-3 py-2 text-right">Lokasi</th>
+                      <th className="px-3 py-2 text-right">Alokasi</th>
                       <th className="px-3 py-2 text-right"><InfoTooltip term="Final Score" description="Nilai gabungan untuk membandingkan alternatif cluster. Skor lebih tinggi menunjukkan alternatif yang lebih baik menurut bobot optimasi." /></th>
                       <th className="px-3 py-2"><InfoTooltip term="Status" description="Menunjukkan apakah seluruh kebutuhan shipment dapat dipenuhi oleh stok yang dialokasikan." /></th>
                     </tr>
@@ -606,6 +607,9 @@ export function ShipmentSelector() {
                       >
                         <td className="px-3 py-2 font-mono">{alternative.mainPairIndex}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{alternative.locationCount}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {alternative.allocatedQty.toLocaleString("id-ID")} / {alternative.totalDemandQty.toLocaleString("id-ID")}
+                        </td>
                         <td className="px-3 py-2 text-right tabular-nums">{(alternative.finalScore * 100).toFixed(2)}%</td>
                         <td className="px-3 py-2">
                           {alternative.isComplete ? "Terpenuhi" : "Stok kurang"}

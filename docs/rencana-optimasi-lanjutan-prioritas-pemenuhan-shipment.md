@@ -3,7 +3,7 @@
 **Status:** Disepakati sebagai rencana implementasi berikutnya  
 **Tanggal:** 27 Desember 2026  
 **Ruang lingkup:** Pemilihan pemenang Main Cluster pada Global Exact Solver  
-**Status implementasi:** Belum diimplementasikan
+**Status implementasi:** Sudah diimplementasikan
 
 ## 1. Latar Belakang
 
@@ -100,8 +100,8 @@ Gunakan kasus 349 karton dengan Pair Index 2 yang hanya mengalokasikan 341 karto
 | Prioritas pemenuhan kuantitas sebelum Final Score | **DISEPAKATI** |
 | Final Score sebagai pembanding alternatif dengan pemenuhan setara | **DISEPAKATI** |
 | Tie-breaker setelah Final Score | **TETAP BERLAKU** |
-| Penanganan urutan alternatif jika semuanya tidak lengkap | **PERLU DITINJAU SAAT IMPLEMENTASI** |
-| Perubahan kode | **BELUM DILAKUKAN** |
-| Unit test, typecheck, dan build | **BELUM DIJALANKAN** |
+| Penanganan urutan alternatif jika semuanya tidak lengkap | **DIIMPLEMENTASIKAN (`allocatedQty` tertinggi sebelum `Final Score`)** |
+| Perubahan kode | **SELESAI** |
+| Unit test, typecheck, dan build | **SELESAI** |
 
-Dokumen ini adalah catatan keputusan dan rencana kerja untuk implementasi berikutnya, bukan klaim bahwa perubahan algoritma sudah diterapkan.
+Dokumen ini mencatat keputusan aturan dan status implementasi prioritas pemenuhan shipment pada Global Exact Solver.

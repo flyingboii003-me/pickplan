@@ -226,6 +226,9 @@ test("parser mengenali lokasi staging berdasarkan area dan nomor urut", () => {
   assert.equal(stagingA?.rackingPosition, null);
   assert.equal(stagingA?.level, null);
   assert.equal(parseLocationNo("STG-D-001"), null);
+  assert.equal(parseLocationNo("STG-A-01"), null);
+  assert.equal(parseLocationNo("STG-A-1"), null);
+  assert.equal(parseLocationNo("STG-A-0001"), null);
   assert.equal(parseLocationNo("STG-A"), null);
   assert.equal(parseLocationNo("STG-A-"), null);
   assert.equal(parseLocationNo("STG A"), null);

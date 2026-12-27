@@ -18,9 +18,9 @@ test("zone pair indexes and DN use index 9", () => {
 });
 
 test("staging A, B, and C map to pair indexes 1, 4 (NQ-NR), and 6 (LN-KN)", () => {
-  const stgA = parseLocationNo("STG-A-01");
-  const stgB = parseLocationNo("STG-B-02");
-  const stgC = parseLocationNo("STG-C-03");
+  const stgA = parseLocationNo("STG-A-001");
+  const stgB = parseLocationNo("STG-B-002");
+  const stgC = parseLocationNo("STG-C-003");
   assert.ok(stgA && stgB && stgC);
   assert.equal(getLocationPairIndex(stgA), 1);
   assert.equal(getLocationPairIndex(stgB), 4);

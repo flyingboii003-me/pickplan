@@ -75,5 +75,11 @@ Solver exact mengevaluasi kombinasi lokasi untuk setiap main cluster, lalu memba
 
 Catatan implementasi: pencarian exhaustive bersifat eksponensial terhadap jumlah lokasi kandidat. Pengujian performa pada volume data WMS aktual masih diperlukan sebelum solver dipakai pada dataset produksi.
 
-## 10. Batasan tahap
+## 10. Aturan lokasi Staging
+- Format lokasi staging adalah `STG-A-xxx`, `STG-B-xxx`, dan `STG-C-xxx` (tepat 3 digit angka; contoh valid `STG-A-001`, contoh tidak valid `STG-A-01` atau `STG-A-0001`).
+- Satu lokasi staging merepresentasikan satu pallet full UPP (`skuUnitQty`).
+- Picking dari staging wajib memprioritaskan pengambilan **full pallet** (kelipatan penuh UPP) sebelum stok rak.
+- Pengambilan tidak full pallet / item receh dari staging hanya diizinkan sebagai opsi terakhir apabila **seluruh stok yang relevan di semua rak** (termasuk rak front dan double-deep) sudah habis terpakai.
+
+## 11. Batasan tahap
 Dokumen ini memuat keputusan bisnis Fase 3.1 dan catatan implementasi Fase 3.2. Solver exact dan ambang perluasan tiga SKU tersedia pada modul picking serta telah dihubungkan ke halaman Pilih Shipment melalui aksi Buat Rekomendasi Picking. Hasil yang ditampilkan mencakup main cluster terpilih, skor, rincian alokasi per Contact Order No, sumber stok, kekurangan stok, dan perbandingan sembilan alternatif. Ekspor PDF, penyimpanan riwayat, dan integrasi database masih merupakan pekerjaan lanjutan.

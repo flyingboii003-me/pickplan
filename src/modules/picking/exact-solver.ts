@@ -372,7 +372,7 @@ function prioritizeRackLooseRemainder(
       allocations.filter((allocation => allocation.productNo === item.productNo))
         .reduce((sum, allocation) => sum + allocation.qty, 0));
     const appended: PickingAllocation[] = [];
-    for (const { location, group } of candidates) {
+    for (const { group } of candidates) {
       if (remainingLoose <= 0) break;
       const availableSources = group.sources.flatMap((source) => {
         const consumed = consumedSources.get(sourceIdentity(group.locationNo, source)) ?? 0;
@@ -527,9 +527,10 @@ function buildResult(
   }
 
   prioritizeRackLooseRemainder(allocations, demand, allLocations);
+  const mergedAllocations = mergeAllocationsByKey(allocations);
 
   const demandGaps = demand.map((item) => {
-    const allocated = allocations
+    const allocated = mergedAllocations
       .filter((allocation) => allocation.productNo === item.productNo)
       .reduce((sum, allocation) => sum + allocation.qty, 0);
     return {
@@ -540,21 +541,54 @@ function buildResult(
     };
   });
 
-  const selectedLocations = [...new Set(allocations.map((item) => item.locationNo))];
+  const selectedLocations = [...new Set(mergedAllocations.map((item) => item.locationNo))];
   const clusterZones = getZoneCluster(mainPairIndex);
   if (mainPairIndex >= 8) clusterZones.push("DN");
 
   return {
     mainPairIndex,
     clusterZones,
-    allocations,
+    allocations: mergedAllocations,
     demandGaps,
     selectedLocations,
     locationCount: selectedLocations.length,
     totalDemandQty: demand.reduce((sum, item) => sum + item.totalQty, 0),
-    allocatedQty: allocations.reduce((sum, item) => sum + item.qty, 0),
+    allocatedQty: mergedAllocations.reduce((sum, item) => sum + item.qty, 0),
     isComplete: demand.length > 0 && demandGaps.every((gap) => gap.shortageQty === 0),
   };
+}
+
+function mergeAllocationsByKey(allocations: PickingAllocation[]): PickingAllocation[] {
+  const merged = new Map<string, PickingAllocation>();
+  for (const allocation of allocations) {
+    if (allocation.qty <= 0) continue;
+    const key = `${allocation.contactOrderNo}\0${allocation.productNo}\0${allocation.locationNo}`;
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, {
+        ...allocation,
+        sources: allocation.sources.map((source) => ({ ...source })),
+      });
+      continue;
+    }
+
+    existing.qty += allocation.qty;
+    const sourceMap = new Map(
+      existing.sources.map((source) => [sourceIdentity(existing.locationNo, source), source]),
+    );
+    for (const source of allocation.sources) {
+      const sKey = sourceIdentity(existing.locationNo, source);
+      const existingSource = sourceMap.get(sKey);
+      if (existingSource) {
+        existingSource.availableQty += source.availableQty;
+      } else {
+        const clone = { ...source };
+        existing.sources.push(clone);
+        sourceMap.set(sKey, clone);
+      }
+    }
+  }
+  return [...merged.values()];
 }
 
 /**
@@ -803,7 +837,7 @@ function findMinimumCoveringLocations(
   const greedyComplete = demand.every(
     (item) => (greedyStock.get(item.productNo) ?? 0) >= item.totalQty,
   );
-  let improvedGreedyLocations = [...greedyLocations];
+  const improvedGreedyLocations = [...greedyLocations];
   if (greedyComplete) {
     // Local improvement: remove any location that is not required to cover demand.
     const improvedGreedyStock = new Map(greedyStock);
@@ -1480,7 +1514,49 @@ export interface GlobalExactPickingResult {
     locationCount: number;
     finalScore: number;
     isComplete: boolean;
+    allocatedQty: number;
+    totalDemandQty: number;
   }>;
+}
+
+export interface GlobalPickingAlternativeRankInput {
+  isComplete: boolean;
+  allocatedQty: number;
+  finalScore: number;
+  locationCount: number;
+  lowestLevel: number;
+  lowestRackingPosition: number;
+}
+
+const SCORE_EPSILON = 1e-12;
+
+export function compareGlobalPickingAlternatives(
+  left: GlobalPickingAlternativeRankInput,
+  right: GlobalPickingAlternativeRankInput,
+): number {
+  if (left.isComplete !== right.isComplete) {
+    return left.isComplete ? -1 : 1;
+  }
+
+  if (!left.isComplete && left.allocatedQty !== right.allocatedQty) {
+    return right.allocatedQty - left.allocatedQty;
+  }
+
+  const scoreDifference = right.finalScore - left.finalScore;
+  if (Math.abs(scoreDifference) > SCORE_EPSILON) return scoreDifference;
+
+  return compareAllocationTieBreak(
+    {
+      locationCount: left.locationCount,
+      lowestLevel: left.lowestLevel,
+      lowestRackingPosition: left.lowestRackingPosition,
+    },
+    {
+      locationCount: right.locationCount,
+      lowestLevel: right.lowestLevel,
+      lowestRackingPosition: right.lowestRackingPosition,
+    },
+  );
 }
 
 function getClusterCoverage(
@@ -1607,35 +1683,38 @@ export function solveGlobalExactPicking(
     }),
   }));
 
-  const SCORE_EPSILON = 1e-12;
-  scored.sort((left, right) => {
-    const scoreDifference = right.score.finalScore - left.score.finalScore;
-    if (Math.abs(scoreDifference) > SCORE_EPSILON) return scoreDifference;
-
-    const leftTieBreak = {
-      locationCount: left.plan.locationCount,
-      lowestLevel: left.plan.allocations.reduce(
-        (min, item) => Math.min(min, getLocationLevel(item.location)),
-        Number.MAX_SAFE_INTEGER,
-      ),
-      lowestRackingPosition: left.plan.allocations.reduce(
-        (min, item) => Math.min(min, getLocationPosition(item.location)),
-        Number.MAX_SAFE_INTEGER,
-      ),
-    };
-    const rightTieBreak = {
-      locationCount: right.plan.locationCount,
-      lowestLevel: right.plan.allocations.reduce(
-        (min, item) => Math.min(min, getLocationLevel(item.location)),
-        Number.MAX_SAFE_INTEGER,
-      ),
-      lowestRackingPosition: right.plan.allocations.reduce(
-        (min, item) => Math.min(min, getLocationPosition(item.location)),
-        Number.MAX_SAFE_INTEGER,
-      ),
-    };
-    return compareAllocationTieBreak(leftTieBreak, rightTieBreak);
-  });
+  scored.sort((left, right) =>
+    compareGlobalPickingAlternatives(
+      {
+        isComplete: left.plan.isComplete,
+        allocatedQty: left.plan.allocatedQty,
+        finalScore: left.score.finalScore,
+        locationCount: left.plan.locationCount,
+        lowestLevel: left.plan.allocations.reduce(
+          (min, item) => Math.min(min, getLocationLevel(item.location)),
+          Number.MAX_SAFE_INTEGER,
+        ),
+        lowestRackingPosition: left.plan.allocations.reduce(
+          (min, item) => Math.min(min, getLocationPosition(item.location)),
+          Number.MAX_SAFE_INTEGER,
+        ),
+      },
+      {
+        isComplete: right.plan.isComplete,
+        allocatedQty: right.plan.allocatedQty,
+        finalScore: right.score.finalScore,
+        locationCount: right.plan.locationCount,
+        lowestLevel: right.plan.allocations.reduce(
+          (min, item) => Math.min(min, getLocationLevel(item.location)),
+          Number.MAX_SAFE_INTEGER,
+        ),
+        lowestRackingPosition: right.plan.allocations.reduce(
+          (min, item) => Math.min(min, getLocationPosition(item.location)),
+          Number.MAX_SAFE_INTEGER,
+        ),
+      },
+    ),
+  );
 
   const best = scored[0];
   const scoringMs = performance.now() - scoringStartedAt;
@@ -1652,6 +1731,8 @@ export function solveGlobalExactPicking(
       locationCount: plan.locationCount,
       finalScore: score.finalScore,
       isComplete: plan.isComplete,
+      allocatedQty: plan.allocatedQty,
+      totalDemandQty: plan.totalDemandQty,
     })),
   };
 }

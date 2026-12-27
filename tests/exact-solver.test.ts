@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { EligibleStockGroup } from "../src/types";
 import {
+  compareGlobalPickingAlternatives,
   solveExactPicking,
   solveGlobalExactPicking,
   type ExactPickingPairProfile,
@@ -522,7 +523,7 @@ function stagingStock(
 test("global solver prioritizes Staging A as closest to Staging Outbound", () => {
   const result = solveGlobalExactPicking({
     stockGroups: [
-      stagingStock("SKU-A", "A", "01", 10),
+      stagingStock("SKU-A", "A", "001", 10),
       stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
       stock("SKU-A", "NS-01-01", "NS", 10, 1, 1),
     ],
@@ -531,30 +532,30 @@ test("global solver prioritizes Staging A as closest to Staging Outbound", () =>
 
   assert.equal(result.recommendation.mainPairIndex, 1);
   assert.equal(result.recommendation.isComplete, true);
-  assert.deepEqual(result.recommendation.selectedLocations, ["STG-A-01"]);
+  assert.deepEqual(result.recommendation.selectedLocations, ["STG-A-001"]);
 });
 
 test("Staging B aligns with NQ-NR (pair 4) and Staging C aligns with LN-KN (pair 6)", () => {
   const resultB = solveGlobalExactPicking({
     stockGroups: [
-      stagingStock("SKU-A", "B", "01", 10),
-      stagingStock("SKU-A", "C", "01", 10),
+      stagingStock("SKU-A", "B", "001", 10),
+      stagingStock("SKU-A", "C", "001", 10),
     ],
     demand: [demand("SKU-A", 10)],
   });
 
   assert.equal(resultB.recommendation.isComplete, true);
-  assert.deepEqual(resultB.recommendation.selectedLocations, ["STG-B-01"]);
+  assert.deepEqual(resultB.recommendation.selectedLocations, ["STG-B-001"]);
   // Staging B berada di cluster pair 3, 4, 5; jarak terdekat ke outbound ada di pair 3.
   assert.equal(resultB.recommendation.mainPairIndex, 3);
 
   const resultC = solveGlobalExactPicking({
-    stockGroups: [stagingStock("SKU-A", "C", "02", 10)],
+    stockGroups: [stagingStock("SKU-A", "C", "002", 10)],
     demand: [demand("SKU-A", 10)],
   });
 
   assert.equal(resultC.recommendation.isComplete, true);
-  assert.deepEqual(resultC.recommendation.selectedLocations, ["STG-C-02"]);
+  assert.deepEqual(resultC.recommendation.selectedLocations, ["STG-C-002"]);
   // Staging C (pair 6) tercakup di cluster pair 5, 6, 7; pair 5 terdekat ke outbound.
   assert.equal(resultC.recommendation.mainPairIndex, 5);
 });
@@ -566,14 +567,14 @@ test("Staging only contributes complete pallets before rack stock", () => {
   const result = solveExactPicking({
     mainPairIndex: 1,
     stockGroups: [
-      stagingStock("SKU-A", "A", "01", 30, 16),
+      stagingStock("SKU-A", "A", "001", 30, 16),
       stock("SKU-A", "NK-01-01", "NK", 4),
     ],
     demand: [demand("SKU-A", 20)],
   });
 
   assert.equal(result.allocatedQty, 20);
-  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-001")?.qty, 16);
   assert.equal(result.allocations.find((item) => item.locationNo === "NK-01-01")?.qty, 4);
 });
 
@@ -581,14 +582,15 @@ test("loose Staging remainder is allowed only after all relevant rack stock is c
   const result = solveExactPicking({
     mainPairIndex: 1,
     stockGroups: [
-      stagingStock("SKU-A", "A", "01", 30, 16),
+      stagingStock("SKU-A", "A", "001", 30, 16),
       stock("SKU-A", "LN-01-01", "LN", 4),
     ],
     demand: [demand("SKU-A", 35)],
   });
 
   assert.equal(result.allocatedQty, 34);
-  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 30);
+  assert.equal(result.allocations.filter((item) => item.locationNo === "STG-A-001").length, 1);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-001")?.qty, 30);
   assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
   assert.equal(result.demandGaps[0].shortageQty, 1);
 });
@@ -597,14 +599,14 @@ test("loose Staging remainder is blocked while any relevant rack stock remains",
   const result = solveExactPicking({
     mainPairIndex: 1,
     stockGroups: [
-      stagingStock("SKU-A", "A", "01", 30, 16),
+      stagingStock("SKU-A", "A", "001", 30, 16),
       stock("SKU-A", "LN-01-01", "LN", 20),
     ],
     demand: [demand("SKU-A", 20)],
   });
 
   assert.equal(result.allocatedQty, 20);
-  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-01")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-001")?.qty, 16);
   assert.equal(result.allocations.find((item) => item.locationNo === "LN-01-01")?.qty, 4);
 });
 
@@ -665,6 +667,67 @@ test("UPP loose remainder is reassigned to the lowest available rack level", () 
       0,
     ),
     64,
+  );
+});
+
+test("global ranking prioritizes full shipment fulfillment over Final Score (349-carton regression)", () => {
+  const candidates = [
+    { mainPairIndex: 2, isComplete: false, allocatedQty: 341, finalScore: 0.9021, locationCount: 62, lowestLevel: 1, lowestRackingPosition: 1 },
+    { mainPairIndex: 5, isComplete: true, allocatedQty: 349, finalScore: 0.7839, locationCount: 56, lowestLevel: 1, lowestRackingPosition: 1 },
+    { mainPairIndex: 4, isComplete: true, allocatedQty: 349, finalScore: 0.7790, locationCount: 62, lowestLevel: 1, lowestRackingPosition: 1 },
+    { mainPairIndex: 6, isComplete: true, allocatedQty: 349, finalScore: 0.7530, locationCount: 56, lowestLevel: 1, lowestRackingPosition: 1 },
+    { mainPairIndex: 7, isComplete: true, allocatedQty: 349, finalScore: 0.7509, locationCount: 54, lowestLevel: 1, lowestRackingPosition: 1 },
+  ];
+
+  const sorted = [...candidates].sort(compareGlobalPickingAlternatives);
+  assert.deepEqual(
+    sorted.map((item) => item.mainPairIndex),
+    [5, 4, 6, 7, 2],
+  );
+});
+
+test("global ranking prioritizes higher allocatedQty when all alternatives are incomplete and keeps tie-breakers", () => {
+  const incomplete = [
+    { mainPairIndex: 1, isComplete: false, allocatedQty: 340, finalScore: 0.95, locationCount: 10, lowestLevel: 1, lowestRackingPosition: 1 },
+    { mainPairIndex: 3, isComplete: false, allocatedQty: 345, finalScore: 0.70, locationCount: 15, lowestLevel: 2, lowestRackingPosition: 3 },
+  ];
+  assert.equal([...incomplete].sort(compareGlobalPickingAlternatives)[0].mainPairIndex, 3);
+
+  const tied = [
+    { mainPairIndex: 1, isComplete: true, allocatedQty: 100, finalScore: 0.80, locationCount: 5, lowestLevel: 2, lowestRackingPosition: 1 },
+    { mainPairIndex: 2, isComplete: true, allocatedQty: 100, finalScore: 0.80, locationCount: 5, lowestLevel: 1, lowestRackingPosition: 9 },
+    { mainPairIndex: 3, isComplete: true, allocatedQty: 100, finalScore: 0.80, locationCount: 4, lowestLevel: 3, lowestRackingPosition: 9 },
+  ];
+  assert.deepEqual(
+    [...tied].sort(compareGlobalPickingAlternatives).map((item) => item.mainPairIndex),
+    [3, 2, 1],
+  );
+});
+
+test("global solver exposes allocatedQty and totalDemandQty on alternatives", () => {
+  const result = solveGlobalExactPicking({
+    stockGroups: [stock("SKU-A", "NK-01-01", "NK", 10, 1, 1)],
+    demand: [
+      {
+        productNo: "SKU-A",
+        totalQty: 10,
+        byShipment: [
+          { contactOrderNo: "CO-1", productNo: "SKU-A", qty: 4 },
+          { contactOrderNo: "CO-2", productNo: "SKU-A", qty: 6 },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(result.alternatives.length, 9);
+  for (const alternative of result.alternatives) {
+    assert.equal(alternative.allocatedQty, 10);
+    assert.equal(alternative.totalDemandQty, 10);
+    assert.equal(alternative.isComplete, true);
+  }
+  assert.deepEqual(
+    result.recommendation.allocations.map((allocation) => [allocation.contactOrderNo, allocation.qty]),
+    [["CO-1", 4], ["CO-2", 6]],
   );
 });
 
