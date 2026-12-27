@@ -32,6 +32,7 @@ const PICKING_LOCATION_ROUTE_ORDER = new Map<string, number>(
 export function ShipmentSelector() {
   const {
     wmsRows,
+    wmsValidation,
     shipments,
     stockResult,
     shipmentMode,
@@ -43,6 +44,12 @@ export function ShipmentSelector() {
     toggleOrderNo,
     clearSelectedShipments,
   } = usePickplan();
+
+  const hasWmsErrors = Boolean(wmsValidation?.hasErrors);
+  const wmsErrorCount = useMemo(
+    () => wmsValidation?.issues.filter((issue) => issue.severity === "error").length ?? 0,
+    [wmsValidation],
+  );
 
   const productNameByNo = useMemo(() => {
     const names = new Map<string, string>();
@@ -124,6 +131,7 @@ export function ShipmentSelector() {
 
   function generateRecommendation() {
     if (
+      hasWmsErrors ||
       !stockResult ||
       !selectionValidation.isValid ||
       aggregatedDemand.length === 0 ||
@@ -396,12 +404,15 @@ export function ShipmentSelector() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="success">Siap untuk Optimasi</Badge>
+              <Badge variant={hasWmsErrors ? "destructive" : "success"}>
+                {hasWmsErrors ? "Data WMS Perlu Diperbaiki" : "Siap untuk Optimasi"}
+              </Badge>
               <Button
                 type="button"
                 size="sm"
                 onClick={generateRecommendation}
                 disabled={
+                  hasWmsErrors ||
                   !stockResult ||
                   stockResult.eligibleGroups.length === 0 ||
                   isGeneratingRecommendation
@@ -414,6 +425,19 @@ export function ShipmentSelector() {
             </div>
           </CardHeader>
           <CardContent>
+            {hasWmsErrors && (
+              <div
+                role="alert"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                <span>
+                  Proses picking diblokir karena terdapat {wmsErrorCount} error validasi pada data WMS Inventory (termasuk UPP Staging/Double-Deep yang kosong, tidak valid, atau konflik).
+                </span>
+                <Link href="/" className="font-medium underline underline-offset-2">
+                  Perbaiki di Impor &amp; Validasi
+                </Link>
+              </div>
+            )}
             {isGeneratingRecommendation && recommendationProgress && (
               <p role="status" className="mb-3 text-xs text-muted-foreground">
                 {recommendationProgress}

@@ -57,8 +57,19 @@ export function validateWmsImport(
   }
 
   const productLocationCounts = new Map<string, number>();
+  const uppGroups = new Map<
+    string,
+    {
+      locationNo: string;
+      productNo: string;
+      kind: "Staging" | "Double-Deep";
+      values: Set<number>;
+    }
+  >();
 
   for (const { rowNumber, data } of importResult.rows) {
+    const parsedLocation = data.locationNo ? parseLocationNo(data.locationNo) : null;
+
     if (!data.locationNo) {
       issues.push({
         severity: "error",
@@ -67,7 +78,7 @@ export function validateWmsImport(
         rowNumber,
         message: `Baris ${rowNumber}: Location No kosong.`,
       });
-    } else if (!parseLocationNo(data.locationNo)) {
+    } else if (!parsedLocation) {
       issues.push({
         severity: "warning",
         code: "INVALID_LOCATION_FORMAT",
@@ -107,9 +118,63 @@ export function validateWmsImport(
       });
     }
 
+    const isEligibleRow =
+      data.productState.trim() === "Normal" &&
+      data.productGrade.trim() === "(200) Finished Goods" &&
+      Number.isFinite(data.availableQty) &&
+      data.availableQty > 0;
+
+    if (
+      isEligibleRow &&
+      parsedLocation &&
+      (parsedLocation.locationType === "staging" || parsedLocation.isDeep)
+    ) {
+      const kind: "Staging" | "Double-Deep" =
+        parsedLocation.locationType === "staging" ? "Staging" : "Double-Deep";
+      const upp = data.skuUnitQty;
+      if (typeof upp !== "number" || !Number.isInteger(upp) || upp <= 0) {
+        issues.push({
+          severity: "error",
+          code: "INVALID_SKU_UNIT_QTY",
+          field: "SKU Unit Qty",
+          rowNumber,
+          message: `Baris ${rowNumber}: SKU Unit Qty (UPP) wajib bilangan bulat positif untuk lokasi ${kind} "${data.locationNo}" (SKU "${data.productNo || "-"}").`,
+        });
+      } else if (data.productNo) {
+        const locationKey =
+          parsedLocation.locationType === "staging"
+            ? `STG-${parsedLocation.stagingArea}-${parsedLocation.stagingPosition}`
+            : `${parsedLocation.zone}-${parsedLocation.rackingPosition}-${parsedLocation.level}${parsedLocation.isDeep ? "D" : ""}`;
+        const groupKey = `${data.productNo.trim()}::${locationKey}`;
+        const existing = uppGroups.get(groupKey);
+        if (existing) {
+          existing.values.add(upp);
+        } else {
+          uppGroups.set(groupKey, {
+            locationNo: parsedLocation.raw,
+            productNo: data.productNo.trim(),
+            kind,
+            values: new Set([upp]),
+          });
+        }
+      }
+    }
+
     if (data.productNo && data.locationNo) {
       const key = `${data.productNo}::${data.locationNo.toUpperCase()}`;
       productLocationCounts.set(key, (productLocationCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  for (const group of uppGroups.values()) {
+    if (group.values.size > 1) {
+      const valuesText = [...group.values].sort((a, b) => a - b).join(", ");
+      issues.push({
+        severity: "error",
+        code: "CONFLICTING_SKU_UNIT_QTY",
+        field: "SKU Unit Qty",
+        message: `Konflik SKU Unit Qty (UPP) antar lot pada lokasi ${group.kind} "${group.locationNo}" untuk SKU "${group.productNo}" (nilai ditemukan: ${valuesText}).`,
+      });
     }
   }
 

@@ -765,6 +765,167 @@ function findMinimumCoveringLocationsSingleSku(
   return locations.filter((location) => selectedSet.has(location));
 }
 
+export function decomposePickingSubproblems<
+  TLoc extends { stocks: Map<string, number> },
+  TDemand extends { productNo: string; totalQty: number },
+>(
+  locations: TLoc[],
+  demand: TDemand[],
+): Array<{ locations: TLoc[]; demand: TDemand[] }> {
+  const activeDemand = demand.filter((item) => item.totalQty > 0);
+  if (activeDemand.length === 0 || locations.length === 0) return [];
+
+  const skuToLocationIndices = new Map<string, number[]>();
+  const locationToSkuIndices = new Map<number, number[]>();
+
+  for (let skuIndex = 0; skuIndex < activeDemand.length; skuIndex += 1) {
+    const productNo = activeDemand[skuIndex].productNo;
+    const locIndices: number[] = [];
+    for (let locIndex = 0; locIndex < locations.length; locIndex += 1) {
+      if ((locations[locIndex].stocks.get(productNo) ?? 0) > 0) {
+        locIndices.push(locIndex);
+        const existing = locationToSkuIndices.get(locIndex);
+        if (existing) existing.push(skuIndex);
+        else locationToSkuIndices.set(locIndex, [skuIndex]);
+      }
+    }
+    skuToLocationIndices.set(productNo, locIndices);
+  }
+
+  const visitedSku = new Uint8Array(activeDemand.length);
+  const visitedLoc = new Uint8Array(locations.length);
+  const components: Array<{ locations: TLoc[]; demand: TDemand[] }> = [];
+
+  for (let startSku = 0; startSku < activeDemand.length; startSku += 1) {
+    if (visitedSku[startSku]) continue;
+    visitedSku[startSku] = 1;
+
+    const skuQueue: number[] = [startSku];
+    const componentSkuIndices: number[] = [];
+    const componentLocIndices: number[] = [];
+
+    while (skuQueue.length > 0) {
+      const skuIndex = skuQueue.shift()!;
+      componentSkuIndices.push(skuIndex);
+      const productNo = activeDemand[skuIndex].productNo;
+
+      for (const locIndex of skuToLocationIndices.get(productNo) ?? []) {
+        if (visitedLoc[locIndex]) continue;
+        visitedLoc[locIndex] = 1;
+        componentLocIndices.push(locIndex);
+
+        for (const nextSkuIndex of locationToSkuIndices.get(locIndex) ?? []) {
+          if (!visitedSku[nextSkuIndex]) {
+            visitedSku[nextSkuIndex] = 1;
+            skuQueue.push(nextSkuIndex);
+          }
+        }
+      }
+    }
+
+    if (componentLocIndices.length === 0) continue;
+    componentLocIndices.sort((a, b) => a - b);
+    componentSkuIndices.sort((a, b) => a - b);
+    components.push({
+      locations: componentLocIndices.map((index) => locations[index]),
+      demand: componentSkuIndices.map((index) => activeDemand[index]),
+    });
+  }
+
+  return components;
+}
+
+function findMinimumCoveringLocationsDecomposed(
+  locations: LocationCandidate[],
+  demand: DemandItem[],
+  profile: ExactPickingTierProfile,
+  onProgress?: (progress: ExactPickingSearchProgress) => void,
+): LocationCandidate[] {
+  const components = decomposePickingSubproblems(locations, demand);
+  if (components.length === 0) return [];
+  if (components.length === 1) {
+    return findMinimumCoveringLocations(
+      components[0].locations,
+      components[0].demand,
+      profile,
+      onProgress,
+    );
+  }
+
+  const combinedByLocation = new Map<string, LocationCandidate>();
+  for (const component of components) {
+    const baseVisitedNodes = profile.visitedNodes;
+    const componentProfile: ExactPickingTierProfile = {
+      tier: profile.tier,
+      candidateLocations: component.locations.length,
+      candidateLocationsPerSku: component.demand.map((item) =>
+        component.locations.filter((location) => (location.stocks.get(item.productNo) ?? 0) > 0).length,
+      ),
+      visitedNodes: 0,
+      maxDepth: 0,
+      feasibleSolutions: 0,
+      availabilityPruned: 0,
+      locationBoundPruned: 0,
+      tieBreakPruned: 0,
+      greedySeedMs: 0,
+      searchMs: 0,
+      searchBudgetReached: false,
+    };
+
+    const selected = findMinimumCoveringLocations(
+      component.locations,
+      component.demand,
+      componentProfile,
+      onProgress
+        ? (progress) =>
+            onProgress({
+              visitedNodes: baseVisitedNodes + progress.visitedNodes,
+              candidateLocations: locations.length,
+            })
+        : undefined,
+    );
+
+    profile.visitedNodes += componentProfile.visitedNodes;
+    profile.maxDepth = Math.max(profile.maxDepth, componentProfile.maxDepth);
+    profile.feasibleSolutions += componentProfile.feasibleSolutions;
+    profile.availabilityPruned += componentProfile.availabilityPruned;
+    profile.locationBoundPruned += componentProfile.locationBoundPruned;
+    profile.tieBreakPruned += componentProfile.tieBreakPruned;
+    profile.greedySeedMs += componentProfile.greedySeedMs;
+    profile.searchMs += componentProfile.searchMs;
+    profile.searchBudgetReached =
+      profile.searchBudgetReached || componentProfile.searchBudgetReached;
+
+    for (const location of selected) {
+      combinedByLocation.set(location.locationNo, location);
+    }
+  }
+
+  return [...combinedByLocation.values()];
+}
+
+function computeActualAllocatedByProduct(
+  selectedLocations: LocationCandidate[],
+  targets: DemandItem[],
+): Map<string, number> {
+  const uniqueSelected = [
+    ...new Map(selectedLocations.map((location) => [location.locationNo, location])).values(),
+  ];
+  const availableByProduct = new Map<string, number>();
+  for (const location of uniqueSelected) {
+    for (const [productNo, qty] of location.stocks) {
+      availableByProduct.set(productNo, (availableByProduct.get(productNo) ?? 0) + qty);
+    }
+  }
+
+  const allocatedByProduct = new Map<string, number>();
+  for (const item of targets) {
+    const allocated = Math.min(item.totalQty, availableByProduct.get(item.productNo) ?? 0);
+    if (allocated > 0) allocatedByProduct.set(item.productNo, allocated);
+  }
+  return allocatedByProduct;
+}
+
 function findMinimumCoveringLocations(
   locations: LocationCandidate[],
   demand: DemandItem[],
@@ -1189,7 +1350,7 @@ export function solveExactPicking(
         );
       }
 
-      const selectedPhaseLocations = findMinimumCoveringLocations(
+      const selectedPhaseLocations = findMinimumCoveringLocationsDecomposed(
         relevantPhaseLocations,
         tierTargets,
         tierProfile,
@@ -1197,15 +1358,21 @@ export function solveExactPicking(
       );
       selectedLocations.push(...selectedPhaseLocations);
 
+      const actualAllocated = computeActualAllocatedByProduct(
+        selectedPhaseLocations,
+        tierTargets,
+      );
       for (const item of tierTargets) {
+        const allocatedQty = actualAllocated.get(item.productNo) ?? 0;
+        if (allocatedQty <= 0) continue;
         remainingByProduct.set(
           item.productNo,
-          Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
+          Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - allocatedQty),
         );
         if (phase !== "staging") {
           rackAllocatedByProduct.set(
             item.productNo,
-            (rackAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
+            (rackAllocatedByProduct.get(item.productNo) ?? 0) + allocatedQty,
           );
         }
       }
@@ -1302,7 +1469,7 @@ export function solveExactPicking(
       .filter((item) => item.totalQty > 0);
     if (deepTargets.length === 0) continue;
 
-    const selectedDeepLocations = findMinimumCoveringLocations(
+    const selectedDeepLocations = findMinimumCoveringLocationsDecomposed(
       relevantDeepLocations,
       deepTargets,
       deepProfile,
@@ -1310,14 +1477,20 @@ export function solveExactPicking(
     );
     selectedLocations.push(...selectedDeepLocations);
 
+    const actualDeepAllocated = computeActualAllocatedByProduct(
+      selectedDeepLocations,
+      deepTargets,
+    );
     for (const item of deepTargets) {
+      const allocatedQty = actualDeepAllocated.get(item.productNo) ?? 0;
+      if (allocatedQty <= 0) continue;
       remainingByProduct.set(
         item.productNo,
-        Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - item.totalQty),
+        Math.max(0, (remainingByProduct.get(item.productNo) ?? 0) - allocatedQty),
       );
       rackAllocatedByProduct.set(
         item.productNo,
-        (rackAllocatedByProduct.get(item.productNo) ?? 0) + item.totalQty,
+        (rackAllocatedByProduct.get(item.productNo) ?? 0) + allocatedQty,
       );
     }
     tierProfiles.push(deepProfile);
@@ -1434,19 +1607,21 @@ export function solveExactPicking(
         searchMs: 0,
         searchBudgetReached: false,
       };
-      selectedLocations.push(
-        ...findMinimumCoveringLocations(looseCandidates, fallbackDemand, fallbackProfile, onProgress),
+      const selectedLooseLocations = findMinimumCoveringLocationsDecomposed(
+        looseCandidates,
+        fallbackDemand,
+        fallbackProfile,
+        onProgress,
       );
+      selectedLocations.push(...selectedLooseLocations);
       tierProfiles.push(fallbackProfile);
+      const actualLooseAllocated = computeActualAllocatedByProduct(
+        selectedLooseLocations,
+        fallbackDemand,
+      );
       for (const item of fallbackDemand) {
-        const allocated = Math.min(
-          item.totalQty,
-          looseCandidates.reduce(
-            (sum, location) => sum + (location.stocks.get(item.productNo) ?? 0),
-            0,
-          ),
-        );
-        remainingByProduct.set(item.productNo, Math.max(0, item.totalQty - allocated));
+        const allocatedQty = actualLooseAllocated.get(item.productNo) ?? 0;
+        remainingByProduct.set(item.productNo, Math.max(0, item.totalQty - allocatedQty));
       }
     }
   }

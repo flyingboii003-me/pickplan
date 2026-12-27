@@ -160,3 +160,46 @@ test("impor Plan Outbound via file Excel (.xlsx) mendukung header huruf besar/ke
   assert.equal(imported.rows[0].data.contactOrderNo, "CO-100");
   assert.equal(imported.rows[0].data.qty, 12);
 });
+
+test("validasi memblokir UPP kosong, tidak valid, atau konflik pada baris eligible Staging dan Double-Deep", () => {
+  const wms = importWmsFromText(
+    [
+      "Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State\tSKU Unit Qty",
+      "STG-A-001\tSKU-1\tProduk A\t16\t(200) Finished Goods\tNormal\t",
+      "NP-01-1D\tSKU-2\tProduk B\t20\t(200) Finished Goods\tNormal\t0",
+      "NL-02-2D\tSKU-3\tProduk C\t20\t(200) Finished Goods\tNormal\t12.5",
+      "STG-B-001\tSKU-4\tProduk D\t16\t(200) Finished Goods\tNormal\t16",
+      "STG-B-001\tSKU-4\tProduk D\t20\t(200) Finished Goods\tNormal\t20",
+      "STG-C-001\tSKU-5\tProduk E\t10\t(200) Finished Goods\tHold\t",
+      "NP-02-1D\tSKU-6\tProduk F\t0\t(200) Finished Goods\tNormal\t",
+      "NQ-03-1D\tSKU-7\tProduk G\t10\t(300) Reject\tNormal\t",
+      "NK-01-1\tSKU-8\tProduk H\t10\t(200) Finished Goods\tNormal\t",
+    ].join("\n"),
+  );
+
+  const result = validateWmsImport(wms);
+  assert.equal(result.hasErrors, true);
+
+  const invalidUppIssues = result.issues.filter((issue) => issue.code === "INVALID_SKU_UNIT_QTY");
+  assert.equal(invalidUppIssues.length, 3);
+  assert.deepEqual(
+    invalidUppIssues.map((issue) => issue.rowNumber),
+    [2, 3, 4],
+  );
+
+  const conflictIssues = result.issues.filter((issue) => issue.code === "CONFLICTING_SKU_UNIT_QTY");
+  assert.equal(conflictIssues.length, 1);
+  assert.match(conflictIssues[0].message, /STG-B-001/);
+  assert.match(conflictIssues[0].message, /16, 20/);
+
+  const ineligibleOnly = importWmsFromText(
+    [
+      "Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State\tSKU Unit Qty",
+      "STG-C-001\tSKU-5\tProduk E\t10\t(200) Finished Goods\tHold\t",
+      "NP-02-1D\tSKU-6\tProduk F\t0\t(200) Finished Goods\tNormal\t",
+      "NQ-03-1D\tSKU-7\tProduk G\t10\t(300) Reject\tNormal\t",
+      "NK-01-1\tSKU-8\tProduk H\t10\t(200) Finished Goods\tNormal\t",
+    ].join("\n"),
+  );
+  assert.equal(validateWmsImport(ineligibleOnly).hasErrors, false);
+});

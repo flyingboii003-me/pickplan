@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { EligibleStockGroup } from "../src/types";
 import {
   compareGlobalPickingAlternatives,
+  decomposePickingSubproblems,
   solveExactPicking,
   solveGlobalExactPicking,
   type ExactPickingPairProfile,
@@ -729,5 +730,90 @@ test("global solver exposes allocatedQty and totalDemandQty on alternatives", ()
     result.recommendation.allocations.map((allocation) => [allocation.contactOrderNo, allocation.qty]),
     [["CO-1", 4], ["CO-2", 6]],
   );
+});
+
+test("decomposePickingSubproblems splits disjoint SKUs and keeps shared-location SKUs coupled", () => {
+  const locations = [
+    { id: "L1", stocks: new Map([["SKU-A", 10]]) },
+    { id: "L2", stocks: new Map([["SKU-A", 5]]) },
+    { id: "L3", stocks: new Map([["SKU-B", 8], ["SKU-C", 6]]) },
+    { id: "L4", stocks: new Map([["SKU-C", 4]]) },
+    { id: "L5", stocks: new Map([["SKU-UNUSED", 10]]) },
+  ];
+  const demandItems = [
+    { productNo: "SKU-A", totalQty: 12 },
+    { productNo: "SKU-B", totalQty: 5 },
+    { productNo: "SKU-C", totalQty: 8 },
+  ];
+
+  const components = decomposePickingSubproblems(locations, demandItems);
+  assert.equal(components.length, 2);
+  assert.deepEqual(
+    components.map((component) => component.demand.map((item) => item.productNo)),
+    [["SKU-A"], ["SKU-B", "SKU-C"]],
+  );
+  assert.deepEqual(
+    components.map((component) => component.locations.map((location) => location.id)),
+    [["L1", "L2"], ["L3", "L4"]],
+  );
+});
+
+test("exact solver decomposes independent components with separate search budgets and preserves optimality", () => {
+  const stockGroups: EligibleStockGroup[] = [
+    stock("SKU-A", "NK-01-01", "NK", 10, 1, 1),
+    stock("SKU-A", "NK-02-01", "NK", 6, 1, 2),
+    stock("SKU-A", "NK-03-01", "NK", 6, 2, 3),
+    stock("SKU-B", "NL-01-01", "NL", 12, 1, 1),
+    stock("SKU-B", "NL-02-01", "NL", 5, 2, 2),
+    stock("SKU-C", "NM-01-01", "NM", 15, 1, 1),
+    stock("SKU-D", "NK-04-01", "NK", 4, 1, 4),
+  ];
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups,
+    demand: [
+      demand("SKU-A", 10),
+      demand("SKU-B", 12),
+      demand("SKU-C", 15),
+      demand("SKU-D", 4),
+    ],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 41);
+  assert.equal(result.locationCount, 4);
+  assert.deepEqual(
+    [...result.selectedLocations].sort(),
+    ["NK-01-01", "NK-04-01", "NL-01-01", "NM-01-01"],
+  );
+});
+
+test("independent components each receive their own search budget and aggregate profiling", () => {
+  const heavyA: EligibleStockGroup[] = Array.from({ length: 3000 }, (_, index) =>
+    stock("SKU-A", `NK-${String(index + 1).padStart(4, "0")}-01`, "NK", 1, 1, index + 1),
+  );
+  const heavyB: EligibleStockGroup[] = Array.from({ length: 3000 }, (_, index) =>
+    stock("SKU-B", `NL-${String(index + 1).padStart(4, "0")}-01`, "NL", 1, 1, index + 1),
+  );
+
+  const profiles: ExactPickingPairProfile[] = [];
+  const result = solveExactPicking(
+    {
+      mainPairIndex: 1,
+      stockGroups: [...heavyA, ...heavyB],
+      demand: [demand("SKU-A", 1500), demand("SKU-B", 1500)],
+    },
+    undefined,
+    (nextProfile) => profiles.push(nextProfile),
+  );
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 3000);
+  assert.equal(result.locationCount, 3000);
+  assert.ok(profiles[0]);
+  assert.equal(profiles[0].tiers[0].searchBudgetReached, true);
+  assert.ok(profiles[0].tiers[0].visitedNodes > 0);
+  assert.ok(profiles[0].tiers[0].visitedNodes <= 50_000);
 });
 
