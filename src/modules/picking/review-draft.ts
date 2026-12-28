@@ -6,7 +6,11 @@ import type {
   StockSourceDetail,
 } from "@/types";
 import type { GlobalExactPickingResult } from "./exact-solver";
-import { compareAllocationByStagingProximity } from "./allocation-grouping";
+import {
+  compareAllocationByStagingProximity,
+  compareLocationByStagingProximity,
+  groupByShipmentSorted,
+} from "./allocation-grouping";
 
 export interface ReviewAllocationRow extends PickingAllocation {
   rowId: string;
@@ -72,25 +76,7 @@ function compareEligibleGroupsByStagingProximity(
   left: EligibleStockGroup,
   right: EligibleStockGroup,
 ): number {
-  const leftAlloc: PickingAllocation = {
-    contactOrderNo: "",
-    productNo: left.productNo,
-    productName: left.productName,
-    locationNo: left.locationNo,
-    location: left.location,
-    qty: left.availableQty,
-    sources: left.sources,
-  };
-  const rightAlloc: PickingAllocation = {
-    contactOrderNo: "",
-    productNo: right.productNo,
-    productName: right.productName,
-    locationNo: right.locationNo,
-    location: right.location,
-    qty: right.availableQty,
-    sources: right.sources,
-  };
-  return compareAllocationByStagingProximity(leftAlloc, rightAlloc);
+  return compareLocationByStagingProximity(left, right);
 }
 
 export function createReviewDraftRows(
@@ -303,48 +289,12 @@ export function addReviewRow(
 export function groupReviewRowsByShipment(
   rows: readonly ReviewAllocationRow[],
 ): ReviewShipmentGroup[] {
-  if (rows.length === 0) return [];
-
-  const grouped = new Map<string, ReviewAllocationRow[]>();
-  for (const row of rows) {
-    const list = grouped.get(row.contactOrderNo);
-    if (list) {
-      list.push(row);
-    } else {
-      grouped.set(row.contactOrderNo, [row]);
-    }
-  }
-
-  return [...grouped.entries()]
-    .sort(([orderA], [orderB]) =>
-      orderA.localeCompare(orderB, undefined, {
-        numeric: true,
-        sensitivity: "base",
-      }),
-    )
-    .map(([contactOrderNo, items]) => {
-      const sortedRows = items
-        .map((row, index) => ({ row, index }))
-        .sort(
-          (a, b) =>
-            compareAllocationByStagingProximity(a.row, b.row) ||
-            a.index - b.index,
-        )
-        .map(({ row }) => row);
-
-      const uniqueLocations = new Set(sortedRows.map((item) => item.locationNo));
-      const totalQty = sortedRows.reduce(
-        (sum, item) => sum + (Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 0),
-        0,
-      );
-
-      return {
-        contactOrderNo,
-        rows: sortedRows,
-        totalQty,
-        locationCount: uniqueLocations.size,
-      };
-    });
+  return groupByShipmentSorted(rows).map((group) => ({
+    contactOrderNo: group.contactOrderNo,
+    rows: group.items,
+    totalQty: group.totalQty,
+    locationCount: group.locationCount,
+  }));
 }
 
 export function summarizeReviewDraft(

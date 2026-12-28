@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Minus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui";
+import { getLocationTypeLabel } from "@/lib/format";
 import {
   getEligibleLocationOptions,
   type ReviewAllocationRow,
@@ -29,12 +30,6 @@ interface AllocationEditorModalProps {
     locationNo: string;
     qty: number;
   }) => string | null;
-}
-
-function getLocationKindLabel(isStaging: boolean, isDeep: boolean): string {
-  if (isStaging) return "Staging";
-  if (isDeep) return "Double-Deep";
-  return "Rak";
 }
 
 export function AllocationEditorModal({
@@ -274,8 +269,8 @@ export function AllocationEditorModal({
                 {locationOptions.map((option) => {
                   const isSelected = option.locationNo === effectiveLocationNo;
                   const isUnavailable = option.remainingQty <= 0;
-                  const kind = getLocationKindLabel(
-                    option.location.locationType === "staging",
+                  const kind = getLocationTypeLabel(
+                    option.location.locationType,
                     option.location.isDeep,
                   );
 

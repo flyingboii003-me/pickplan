@@ -1,4 +1,4 @@
-import type { PickingAllocation } from "@/types";
+import type { ParsedLocation, PickingAllocation } from "@/types";
 
 export const PICKING_LOCATION_ROUTE = [
   "NK", "NL", "NM", "NN", "NO", "NP", "NQ", "NR", "NS", "NT",
@@ -15,6 +15,12 @@ const STAGING_AREA_ORDER: Record<"A" | "B" | "C", number> = {
   C: 2,
 };
 
+export interface LocationSortable {
+  location: ParsedLocation;
+  locationNo: string;
+  productNo: string;
+}
+
 export interface ShipmentAllocationGroup {
   contactOrderNo: string;
   allocations: PickingAllocation[];
@@ -22,10 +28,10 @@ export interface ShipmentAllocationGroup {
   locationCount: number;
 }
 
-function getStagingAreaRank(allocation: PickingAllocation): number {
+function getStagingAreaRank(item: LocationSortable): number {
   const area =
-    allocation.location.stagingArea ??
-    (/^STG-([ABC])-/i.exec(allocation.locationNo)?.[1]?.toUpperCase() as
+    item.location.stagingArea ??
+    (/^STG-([ABC])-/i.exec(item.locationNo)?.[1]?.toUpperCase() as
       | "A"
       | "B"
       | "C"
@@ -33,16 +39,16 @@ function getStagingAreaRank(allocation: PickingAllocation): number {
   return area ? STAGING_AREA_ORDER[area] : Number.MAX_SAFE_INTEGER;
 }
 
-function getStagingPositionNumber(allocation: PickingAllocation): number {
-  const pos = allocation.location.stagingPosition
-    ? Number(allocation.location.stagingPosition)
+function getStagingPositionNumber(item: LocationSortable): number {
+  const pos = item.location.stagingPosition
+    ? Number(item.location.stagingPosition)
     : Number.NaN;
   return Number.isFinite(pos) ? pos : Number.MAX_SAFE_INTEGER;
 }
 
-export function compareAllocationByStagingProximity(
-  left: PickingAllocation,
-  right: PickingAllocation,
+export function compareLocationByStagingProximity(
+  left: LocationSortable,
+  right: LocationSortable,
 ): number {
   const leftIsStaging = left.location.locationType === "staging";
   const rightIsStaging = right.location.locationType === "staging";
@@ -97,19 +103,30 @@ export function compareAllocationByStagingProximity(
   });
 }
 
-export function groupAllocationsByShipment(
-  allocations: readonly PickingAllocation[],
-): ShipmentAllocationGroup[] {
-  if (allocations.length === 0) return [];
+export function compareAllocationByStagingProximity(
+  left: PickingAllocation,
+  right: PickingAllocation,
+): number {
+  return compareLocationByStagingProximity(left, right);
+}
 
-  const grouped = new Map<string, PickingAllocation[]>();
-  for (const allocation of allocations) {
-    const list = grouped.get(allocation.contactOrderNo);
-    if (list) {
-      list.push(allocation);
-    } else {
-      grouped.set(allocation.contactOrderNo, [allocation]);
-    }
+export function groupByShipmentSorted<
+  T extends LocationSortable & { contactOrderNo: string; qty: number },
+>(
+  items: readonly T[],
+): Array<{
+  contactOrderNo: string;
+  items: T[];
+  totalQty: number;
+  locationCount: number;
+}> {
+  if (items.length === 0) return [];
+
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const list = grouped.get(item.contactOrderNo);
+    if (list) list.push(item);
+    else grouped.set(item.contactOrderNo, [item]);
   }
 
   return [...grouped.entries()]
@@ -119,26 +136,40 @@ export function groupAllocationsByShipment(
         sensitivity: "base",
       }),
     )
-    .map(([contactOrderNo, items]) => {
-      const sortedItems = items
-        .map((allocation, index) => ({ allocation, index }))
+    .map(([contactOrderNo, groupItems]) => {
+      const sortedItems = groupItems
+        .map((item, index) => ({ item, index }))
         .sort(
           (a, b) =>
-            compareAllocationByStagingProximity(a.allocation, b.allocation) ||
+            compareLocationByStagingProximity(a.item, b.item) ||
             a.index - b.index,
         )
-        .map(({ allocation }) => allocation);
+        .map(({ item }) => item);
 
       const uniqueLocations = new Set(
         sortedItems.map((item) => item.locationNo),
       );
-      const totalQty = sortedItems.reduce((sum, item) => sum + item.qty, 0);
+      const totalQty = sortedItems.reduce(
+        (sum, item) => sum + (Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 0),
+        0,
+      );
 
       return {
         contactOrderNo,
-        allocations: sortedItems,
+        items: sortedItems,
         totalQty,
         locationCount: uniqueLocations.size,
       };
     });
+}
+
+export function groupAllocationsByShipment(
+  allocations: readonly PickingAllocation[],
+): ShipmentAllocationGroup[] {
+  return groupByShipmentSorted(allocations).map((group) => ({
+    contactOrderNo: group.contactOrderNo,
+    allocations: group.items,
+    totalQty: group.totalQty,
+    locationCount: group.locationCount,
+  }));
 }

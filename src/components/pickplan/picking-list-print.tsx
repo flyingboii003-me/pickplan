@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNumber } from "@/lib/format";
 import type { PrintLevelScope, ReviewAllocationRow } from "@/modules/picking";
 
 interface PickingListPrintProps {
@@ -95,7 +96,7 @@ export function PickingListPrint({
           <div>
             <span className="font-semibold">Total Karton: </span>
             <span className="tabular-nums">
-              {totalQty.toLocaleString("id-ID")} karton
+              {formatNumber(totalQty)} karton
             </span>
           </div>
           <div>
@@ -153,7 +154,7 @@ export function PickingListPrint({
                 {row.productName}
               </td>
               <td className="border border-black px-1.5 py-2 text-right font-semibold tabular-nums">
-                {row.qty.toLocaleString("id-ID")}
+                {formatNumber(row.qty)}
               </td>
               <td className="border border-black px-1.5 py-2 text-center">
                 <span

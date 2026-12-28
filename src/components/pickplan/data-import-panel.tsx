@@ -2,7 +2,6 @@
 
 import { useRef, useState } from "react";
 import { ClipboardPaste, Download, Trash2, Upload } from "lucide-react";
-import * as XLSX from "xlsx";
 import {
   Badge,
   Button,
@@ -13,7 +12,11 @@ import {
   CardTitle,
   Textarea,
 } from "@/components/ui";
-import type { IndexedImportRow, TabularImportResult } from "@/modules/import";
+import {
+  downloadTemplateWorkbook,
+  type IndexedImportRow,
+  type TabularImportResult,
+} from "@/modules/import";
 import type { DatasetValidationResult } from "@/modules/validation";
 import { ValidationSummary } from "./validation-summary";
 
@@ -70,11 +73,8 @@ export function DataImportPanel<T>({
 
   function handleDownloadTemplate() {
     if (!downloadTemplateColumns) return;
-
-    const worksheet = XLSX.utils.aoa_to_sheet([[...downloadTemplateColumns]]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Plan Outbound");
-    XLSX.writeFile(workbook, "template-plan-outbound.xlsx");
+    const slug = title.trim().toLowerCase().replace(/\s+/g, "-");
+    downloadTemplateWorkbook(downloadTemplateColumns, title, `template-${slug}.xlsx`);
   }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {

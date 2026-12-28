@@ -11,7 +11,6 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  Badge,
   Button,
   Card,
   CardContent,
@@ -19,6 +18,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
+import {
+  buildProductNameMap,
+  formatDateTime,
+  formatNumber,
+  getLocationTypeNote,
+} from "@/lib/format";
 import {
   addReviewRow,
   buildEligibleStockPool,
@@ -38,6 +43,7 @@ import {
   AllocationEditorModal,
   type AllocationModalSkuOption,
 } from "./allocation-editor-modal";
+import { ReviewReconciliationCard } from "./review-reconciliation-card";
 
 interface ReviewWorkspaceProps {
   reviewId: string;
@@ -55,24 +61,6 @@ type EditorState =
     }
   | null;
 
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function getLocationTypeNote(locationType: "rack" | "staging", isDeep: boolean): string | null {
-  if (locationType === "staging") return "Staging";
-  if (isDeep) return "Double-Deep";
-  return null;
-}
-
 export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const {
     wmsRows,
@@ -87,15 +75,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const [combinePdfLevels, setCombinePdfLevels] = useState(false);
   const [activePrintScope, setActivePrintScope] =
     useState<PrintLevelScope>("level-1");
-  const [printedAt, setPrintedAt] = useState(() =>
-    new Date().toLocaleString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-  );
+  const [printedAt, setPrintedAt] = useState(() => formatDateTime(new Date()));
 
   const record = useMemo(
     () => savedReviews.find((item) => item.id === reviewId) ?? null,
@@ -105,17 +85,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const savedReviewSnapshot = record?.snapshot ?? null;
   const reviewDraftRows = useMemo(() => record?.draftRows ?? [], [record]);
 
-  const productNameByNo = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const row of wmsRows) {
-      const productNo = row.data.productNo.trim();
-      const productName = row.data.productName.trim();
-      if (productNo && productName && !names.has(productNo)) {
-        names.set(productNo, productName);
-      }
-    }
-    return names;
-  }, [wmsRows]);
+  const productNameByNo = useMemo(() => buildProductNameMap(wmsRows), [wmsRows]);
 
   const stockPool = useMemo(() => {
     if (!savedReviewSnapshot) return new Map();
@@ -307,15 +277,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
     if (rowsForScope.length === 0) return;
 
     setActivePrintScope(scope);
-    setPrintedAt(
-      new Date().toLocaleString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    );
+    setPrintedAt(formatDateTime(new Date()));
     window.setTimeout(() => {
       window.print();
     }, 60);
@@ -332,7 +294,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
             </Button>
           </Link>
           <span className="text-xs text-muted-foreground">
-            Disimpan {formatTimestamp(savedReviewSnapshot.savedAt)}
+            Disimpan {formatDateTime(savedReviewSnapshot.savedAt)}
           </span>
         </div>
 
@@ -381,7 +343,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
             <CardHeader>
               <CardDescription className="font-medium">Total Karton</CardDescription>
               <CardTitle className="text-xl font-bold tabular-nums">
-                {summary.totalQty.toLocaleString("id-ID")} karton
+                {formatNumber(summary.totalQty)} karton
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-0 text-xs text-muted-foreground">
@@ -395,7 +357,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
             <div>
               <CardTitle>Rincian Alokasi Picking</CardTitle>
               <CardDescription>
-                Tampilan layar tetap dikelompokkan per shipment. Tekan <strong>Ubah</strong> untuk memilih lokasi eligible dan qty baru.
+                Dikelompokkan per shipment di layar; format PDF disusun berurutan per lokasi.
               </CardDescription>
             </div>
             <div className="flex flex-col gap-2 sm:items-end">
@@ -539,7 +501,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
                                 </span>
                                 <span className="text-muted-foreground tabular-nums">
                                   · {group?.locationCount ?? 0} lokasi ·{" "}
-                                  {(group?.totalQty ?? 0).toLocaleString("id-ID")} karton
+                                  {formatNumber(group?.totalQty ?? 0)} karton
                                 </span>
                               </div>
                               <Button
@@ -612,7 +574,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
                                   )}
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-3 text-right align-top font-mono font-bold text-foreground tabular-nums">
-                                  {row.qty.toLocaleString("id-ID")} krt
+                                  {formatNumber(row.qty)} krt
                                 </td>
                                 <td className="px-3.5 py-3 align-top text-muted-foreground">
                                   {row.sources.length > 0
@@ -675,62 +637,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Rekonsiliasi Kebutuhan SKU</CardTitle>
-            <CardDescription>
-              Perbandingan otomatis kebutuhan shipment terhadap total alokasi
-              hasil review.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="data-table w-full border-collapse text-left text-xs">
-                <thead className="border-b border-border bg-muted/60 text-muted-foreground">
-                  <tr>
-                    <th className="px-3.5 py-2.5">Part Number / Nama Barang</th>
-                    <th className="px-3.5 py-2.5 text-right">Kebutuhan</th>
-                    <th className="px-3.5 py-2.5 text-right">Teralokasi</th>
-                    <th className="px-3.5 py-2.5 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border bg-card">
-                  {summary.skuReconciliation.map((item) => (
-                    <tr key={item.productNo} className="hover:bg-muted/25">
-                      <td className="px-3.5 py-3">
-                        <div className="font-mono font-semibold text-foreground">
-                          {item.productNo}
-                        </div>
-                        <div className="mt-0.5 text-muted-foreground">
-                          {item.productName}
-                        </div>
-                      </td>
-                      <td className="px-3.5 py-3 text-right font-mono font-medium text-muted-foreground tabular-nums">
-                        {item.requiredQty}
-                      </td>
-                      <td className="px-3.5 py-3 text-right font-mono font-bold text-foreground tabular-nums">
-                        {item.allocatedQty}
-                      </td>
-                      <td className="px-3.5 py-3 text-right">
-                        {item.shortageQty > 0 ? (
-                          <Badge variant="warning">
-                            Kurang {item.shortageQty} krt
-                          </Badge>
-                        ) : item.overageQty > 0 ? (
-                          <Badge variant="destructive">
-                            Lebih {item.overageQty} krt
-                          </Badge>
-                        ) : (
-                          <Badge variant="success">Terpenuhi</Badge>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+        <ReviewReconciliationCard items={summary.skuReconciliation} />
       </div>
 
       {editor && (

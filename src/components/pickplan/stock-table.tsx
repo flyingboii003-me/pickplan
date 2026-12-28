@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { usePickplan } from "@/components/pickplan/pickplan-provider";
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
+import { formatNumber } from "@/lib/format";
 import { parseLocationNo } from "@/modules/validation";
 import type { WmsInventoryRow } from "@/types";
 
@@ -167,13 +168,10 @@ export function StockTable() {
   return (
     <>
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle>Daftar Stock</CardTitle>
-            <CardDescription>Seluruh baris WMS Inventory yang telah diimpor.</CardDescription>
-          </div>
+        <CardHeader className="flex flex-row items-center justify-between gap-3">
+          <CardTitle>Daftar Stock</CardTitle>
           <span className="shrink-0 rounded-md bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-            {filteredRows.length.toLocaleString("id-ID")} dari {rows.length.toLocaleString("id-ID")} baris
+            {formatNumber(filteredRows.length)} dari {formatNumber(rows.length)} baris
           </span>
         </CardHeader>
 
@@ -215,7 +213,7 @@ export function StockTable() {
                     {paginatedRows.map((row, index) => (
                       <tr key={row.key} className="hover:bg-muted/30">
                         <td className="whitespace-nowrap px-3 py-3 text-center text-muted-foreground">
-                          {((currentPage - 1) * pageSize + index + 1).toLocaleString("id-ID")}
+                          {formatNumber((currentPage - 1) * pageSize + index + 1)}
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 font-mono text-foreground">{row.location}</td>
                         <td className="whitespace-nowrap px-3 py-3">{row.zone}</td>
@@ -252,9 +250,9 @@ export function StockTable() {
                     ))}
                   </select>
                   <span>
-                    Menampilkan {((currentPage - 1) * pageSize + 1).toLocaleString("id-ID")}–
-                    {Math.min(currentPage * pageSize, sortedRows.length).toLocaleString("id-ID")} dari{" "}
-                    {sortedRows.length.toLocaleString("id-ID")}
+                    Menampilkan {formatNumber((currentPage - 1) * pageSize + 1)}–
+                    {formatNumber(Math.min(currentPage * pageSize, sortedRows.length))} dari{" "}
+                    {formatNumber(sortedRows.length)}
                   </span>
                 </div>
 

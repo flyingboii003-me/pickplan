@@ -29,52 +29,15 @@ function SidebarItem({
   onNavigate: () => void;
 }) {
   const Icon = item.icon;
-  const active = !item.disabled && isRouteActive(pathname, item.href);
+  const active = isRouteActive(pathname, item.href);
 
   const itemClass = cn(
     "flex w-full items-center gap-3 rounded-md px-3 py-[7px] text-left text-[13px] transition-colors duration-150",
     active
       ? "bg-primary/10 font-semibold text-primary"
-      : item.disabled
-        ? "cursor-not-allowed font-normal text-muted-foreground/65"
-        : "font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-foreground",
+      : "font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-foreground",
     collapsed && "justify-center px-2",
   );
-
-  const content = (
-    <>
-      <Icon className={cn("h-[16px] w-[16px] shrink-0", active && "text-primary")} />
-      {!collapsed && (
-        <>
-          <span className="flex-1 truncate">{item.title}</span>
-          {item.badge && (
-            <span
-              className={cn(
-                "rounded-md px-1.5 py-0.5 text-2xs font-semibold",
-                item.disabled
-                  ? "bg-muted text-muted-foreground"
-                  : "bg-primary/10 text-primary",
-              )}
-            >
-              {item.badge}
-            </span>
-          )}
-        </>
-      )}
-    </>
-  );
-
-  if (item.disabled) {
-    return (
-      <span
-        aria-disabled="true"
-        title={collapsed ? `${item.title} (${item.badge ?? "Segera"})` : undefined}
-        className={itemClass}
-      >
-        {content}
-      </span>
-    );
-  }
 
   return (
     <Link
@@ -85,7 +48,8 @@ function SidebarItem({
       aria-current={active ? "page" : undefined}
       className={itemClass}
     >
-      {content}
+      <Icon className={cn("h-[16px] w-[16px] shrink-0", active && "text-primary")} />
+      {!collapsed && <span className="flex-1 truncate">{item.title}</span>}
     </Link>
   );
 }

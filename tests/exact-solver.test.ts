@@ -817,3 +817,172 @@ test("independent components each receive their own search budget and aggregate 
   assert.ok(profiles[0].tiers[0].visitedNodes <= 50_000);
 });
 
+test("rule 2 & 3: pure loose demand below UPP is fulfilled from Level 1 rack without false shortage", () => {
+  const rackLevelOne = { ...stock("SKU-A", "NK-01-1", "NK", 10, 1, 1), skuUnitQty: 10 };
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [rackLevelOne],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 5);
+  assert.equal(result.demandGaps[0].shortageQty, 0);
+  assert.deepEqual(
+    result.allocations.map((item) => [item.locationNo, item.qty]),
+    [["NK-01-1", 5]],
+  );
+});
+
+test("rule 2, 3 & 4: STG full pallet plus loose remainder < UPP on rack with UPP stays complete and blocks loose STG", () => {
+  const stg = stagingStock("SKU-A", "A", "001", 30, 16);
+  const rackLevelOne = { ...stock("SKU-A", "NK-01-1", "NK", 20, 1, 1), skuUnitQty: 16 };
+
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stg, rackLevelOne],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-001")?.qty, 16);
+  assert.equal(result.allocations.find((item) => item.locationNo === "NK-01-1")?.qty, 4);
+});
+
+test("rule 2: loose picking prefers Level 1 over Level 2 in nearby cluster and falls back to Level 2+ when Level 1 is absent", () => {
+  const levelOne = { ...stock("SKU-A", "NK-05-1", "NK", 6, 1, 5), skuUnitQty: 10 };
+  const levelTwoLarger = { ...stock("SKU-A", "NK-01-2", "NK", 10, 2, 1), skuUnitQty: 10 };
+
+  const prefersLevelOne = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [levelTwoLarger, levelOne],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(prefersLevelOne.isComplete, true);
+  assert.deepEqual(
+    prefersLevelOne.allocations.map((item) => [item.locationNo, item.qty]),
+    [["NK-05-1", 5]],
+  );
+
+  const levelTwoOnly = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      { ...stock("SKU-A", "NK-01-2", "NK", 10, 2, 1), skuUnitQty: 10 },
+      { ...stock("SKU-A", "NO-01-1", "NO", 10, 1, 1), skuUnitQty: 10 },
+    ],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(levelTwoOnly.isComplete, true);
+  assert.deepEqual(
+    levelTwoOnly.allocations.map((item) => [item.locationNo, item.qty]),
+    [["NK-01-2", 5]],
+  );
+});
+
+test("rule 1: full-pallet picks consolidate across levels 1-5 within the same rack column", () => {
+  const sameRackResult = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      { ...stock("SKU-A", "NK-05-1", "NK", 10, 1, 5), skuUnitQty: 10 },
+      { ...stock("SKU-B", "NK-05-3", "NK", 10, 3, 5), skuUnitQty: 10 },
+      { ...stock("SKU-B", "NL-02-1", "NL", 10, 1, 2), skuUnitQty: 10 },
+    ],
+    demand: [demand("SKU-A", 10), demand("SKU-B", 10)],
+  });
+
+  assert.equal(sameRackResult.isComplete, true);
+  assert.equal(sameRackResult.locationCount, 2);
+  assert.deepEqual(
+    [...sameRackResult.selectedLocations].sort(),
+    ["NK-05-1", "NK-05-3"],
+  );
+
+  const singleSkuSameRack = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [
+      { ...stock("SKU-A", "NK-05-1", "NK", 10, 1, 5), skuUnitQty: 10 },
+      { ...stock("SKU-A", "NK-05-5", "NK", 10, 5, 5), skuUnitQty: 10 },
+      { ...stock("SKU-A", "NL-02-1", "NL", 10, 1, 2), skuUnitQty: 10 },
+      { ...stock("SKU-A", "NL-03-1", "NL", 10, 1, 3), skuUnitQty: 10 },
+    ],
+    demand: [demand("SKU-A", 20)],
+  });
+
+  assert.equal(singleSkuSameRack.isComplete, true);
+  assert.equal(singleSkuSameRack.locationCount, 2);
+  assert.deepEqual(
+    [...singleSkuSameRack.selectedLocations].sort(),
+    ["NK-05-1", "NK-05-5"],
+  );
+});
+
+test("rule 4: staging loose picking is allowed when no rack stock exists even for full-pallet staging qty, and reports shortage when exhausted", () => {
+  const stgFullOnly = stagingStock("SKU-A", "A", "001", 10, 10);
+
+  const fulfilled = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stgFullOnly],
+    demand: [demand("SKU-A", 5)],
+  });
+
+  assert.equal(fulfilled.isComplete, true);
+  assert.equal(fulfilled.allocatedQty, 5);
+  assert.deepEqual(
+    fulfilled.allocations.map((item) => [item.locationNo, item.qty]),
+    [["STG-A-001", 5]],
+  );
+
+  const shortage = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stgFullOnly],
+    demand: [demand("SKU-A", 14)],
+  });
+
+  assert.equal(shortage.isComplete, false);
+  assert.equal(shortage.allocatedQty, 10);
+  assert.deepEqual(shortage.demandGaps, [{
+    productNo: "SKU-A",
+    requiredQty: 14,
+    allocatedQty: 10,
+    shortageQty: 4,
+  }]);
+});
+
+test("rule 3 & 4: multi-pass rack full+loose does not double-count stock or prematurely unlock staging loose", () => {
+  const stg = stagingStock("SKU-A", "A", "001", 25, 10);
+  const rackPrimary = { ...stock("SKU-A", "NK-01-1", "NK", 16, 1, 1), skuUnitQty: 10 };
+  const rackFar = { ...stock("SKU-A", "NO-01-1", "NO", 10, 1, 1), skuUnitQty: 10 };
+
+  // Total rack stock = 26, staging full = 20, remaining demand = 9 -> satisfied by NK-01-1 (9),
+  // leaving rack stock unconsumed -> staging loose (5) MUST remain blocked.
+  const result = solveExactPicking({
+    mainPairIndex: 1,
+    stockGroups: [stg, rackPrimary, rackFar],
+    demand: [demand("SKU-A", 29)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 29);
+  assert.equal(result.allocations.find((item) => item.locationNo === "STG-A-001")?.qty, 20);
+  assert.equal(result.allocations.find((item) => item.locationNo === "NK-01-1")?.qty, 9);
+  assert.equal(result.demandGaps[0].shortageQty, 0);
+});
+
+test("rule 3 & 4: global solver searches across all racks and staging before reporting shortage", () => {
+  const result = solveGlobalExactPicking({
+    stockGroups: [
+      stagingStock("SKU-A", "A", "001", 10, 10),
+      { ...stock("SKU-A", "NK-01-2", "NK", 10, 2, 1), skuUnitQty: 10 },
+      { ...stock("SKU-A", "DN-05-1", "DN", 4, 1, 5), skuUnitQty: 10 },
+    ],
+    demand: [demand("SKU-A", 24)],
+  });
+
+  assert.equal(result.recommendation.isComplete, true);
+  assert.equal(result.recommendation.allocatedQty, 24);
+  assert.equal(result.recommendation.demandGaps[0].shortageQty, 0);
+});

@@ -154,3 +154,14 @@ export function parsePastedTabularText(text: string): ParsedTabularData {
   const matrix = splitDelimitedText(trimmed, delimiter);
   return matrixToTabularData(matrix);
 }
+
+export function downloadTemplateWorkbook(
+  columns: readonly string[],
+  sheetName: string,
+  fileName: string,
+): void {
+  const worksheet = XLSX.utils.aoa_to_sheet([[...columns]]);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  XLSX.writeFile(workbook, fileName);
+}

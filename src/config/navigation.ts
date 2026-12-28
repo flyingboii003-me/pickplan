@@ -2,7 +2,6 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   Package,
-  History,
   ListChecks,
   type LucideIcon,
 } from "lucide-react";
@@ -11,8 +10,6 @@ export interface NavItem {
   title: string;
   href: string;
   icon: LucideIcon;
-  badge?: string;
-  disabled?: boolean;
 }
 
 export interface NavGroup {
@@ -43,17 +40,6 @@ export const navigation: NavGroup[] = [
         title: "Review & PDF",
         href: "/review",
         icon: ClipboardCheck,
-      },
-    ],
-  },
-  {
-    label: "Riwayat",
-    items: [
-      {
-        title: "Riwayat Picking",
-        href: "/riwayat",
-        icon: History,
-        disabled: true,
       },
     ],
   },

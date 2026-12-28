@@ -10,23 +10,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import {
   getSavedReviewShipmentCount,
   getSavedReviewTotalQty,
 } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
-
-function formatSavedDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 export function ReviewList() {
   const { savedReviews, hasHydratedReviews, deleteSavedReview } = usePickplan();
@@ -101,7 +90,7 @@ export function ReviewList() {
                       {index + 1}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 text-muted-foreground tabular-nums">
-                      {formatSavedDate(record.snapshot.savedAt)}
+                      {formatDateTime(record.snapshot.savedAt)}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold text-foreground">
                       {record.snapshot.customerNo || "—"}
@@ -110,7 +99,7 @@ export function ReviewList() {
                       {record.snapshot.customerName || "—"}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-foreground tabular-nums">
-                      {totalQty.toLocaleString("id-ID")} krt
+                      {formatNumber(totalQty)} krt
                     </td>
                     <td className="px-3 py-3 text-right font-mono font-semibold text-foreground tabular-nums">
                       {totalShipment}
