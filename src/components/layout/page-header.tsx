@@ -13,9 +13,9 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, description, breadcrumbs, actions }: PageHeaderProps) {
   return (
-    <div className="space-y-3 animate-fade-in">
+    <div className="space-y-2.5 border-b border-border/70 pb-4 animate-fade-in">
       {breadcrumbs && breadcrumbs.length > 0 && (
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-muted-foreground">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
           <Home className="h-3.5 w-3.5" aria-hidden="true" />
           {breadcrumbs.map((crumb, index) => {
             const isLast = index === breadcrumbs.length - 1;
@@ -24,7 +24,7 @@ export function PageHeader({ title, description, breadcrumbs, actions }: PageHea
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 <span
                   aria-current={isLast ? "page" : undefined}
-                  className={isLast ? "font-medium text-foreground" : undefined}
+                  className={isLast ? "font-semibold text-foreground" : "font-normal"}
                 >
                   {crumb.label}
                 </span>
@@ -35,8 +35,12 @@ export function PageHeader({ title, description, breadcrumbs, actions }: PageHea
       )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
-          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+          {description && (
+            <p className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
         </div>
         {actions && <div className="flex items-center gap-2">{actions}</div>}
       </div>

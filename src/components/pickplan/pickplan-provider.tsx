@@ -6,10 +6,10 @@ import { buildEligibleStockGroups, type StockProcessingResult } from "@/modules/
 import {
   createReviewDraftRows,
   getNextReviewRowCounter,
-  isReviewDraftModified,
-  readPersistedReviewState,
-  writePersistedReviewState,
+  readPersistedReviews,
+  writePersistedReviews,
   type ReviewAllocationRow,
+  type SavedReviewRecord,
   type SavedReviewSnapshot,
 } from "@/modules/picking";
 import {
@@ -41,9 +41,8 @@ interface PickplanContextValue {
   selectedShipments: ShipmentSummary[];
   selectionValidation: ShipmentSelectionValidation;
   aggregatedDemand: AggregatedSkuDemand[];
-  savedReviewSnapshot: SavedReviewSnapshot | null;
-  reviewDraftRows: ReviewAllocationRow[];
-  isReviewDirty: boolean;
+  savedReviews: SavedReviewRecord[];
+  hasHydratedReviews: boolean;
   setWmsData: (
     rows: IndexedImportRow<WmsInventoryRow>[],
     validation: DatasetValidationResult | null,
@@ -57,14 +56,16 @@ interface PickplanContextValue {
   clearSelectedShipments: () => void;
   saveRecommendationForReview: (
     snapshot: Omit<SavedReviewSnapshot, "savedAt">,
-  ) => void;
-  setReviewDraftRows: (
+  ) => SavedReviewRecord;
+  updateReviewDraftRows: (
+    reviewId: string,
     updater:
       | ReviewAllocationRow[]
       | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
   ) => void;
-  resetReviewDraft: () => void;
-  nextReviewRowId: () => string;
+  resetReviewDraft: (reviewId: string) => void;
+  deleteSavedReview: (reviewId: string) => void;
+  nextReviewRowId: (reviewId: string) => string;
 }
 
 const PickplanContext = createContext<PickplanContextValue | null>(null);
@@ -78,23 +79,29 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     useState<DatasetValidationResult | null>(null);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
   const [selectedOrderNos, setSelectedOrderNos] = useState<string[]>([]);
-  const [savedReviewSnapshot, setSavedReviewSnapshot] =
-    useState<SavedReviewSnapshot | null>(null);
-  const [reviewDraftRows, setReviewDraftRowsState] = useState<ReviewAllocationRow[]>([]);
-  const rowIdCounterRef = useRef(0);
-  const hasHydratedReviewRef = useRef(false);
+  const [savedReviews, setSavedReviews] = useState<SavedReviewRecord[]>([]);
+  const [hasHydratedReviews, setHasHydratedReviews] = useState(false);
+
+  const rowCountersRef = useRef(new Map<string, number>());
+  const reviewCounterRef = useRef(0);
+  const hasHydratedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
-    const persisted = readPersistedReviewState();
-    hasHydratedReviewRef.current = true;
-    if (!persisted || !active) return;
+    const persisted = readPersistedReviews();
+    hasHydratedRef.current = true;
 
-    rowIdCounterRef.current = getNextReviewRowCounter(persisted.reviewDraftRows);
+    for (const record of persisted) {
+      rowCountersRef.current.set(
+        record.id,
+        getNextReviewRowCounter(record.draftRows),
+      );
+    }
+
     Promise.resolve().then(() => {
       if (!active) return;
-      setSavedReviewSnapshot(persisted.savedReviewSnapshot);
-      setReviewDraftRowsState(persisted.reviewDraftRows);
+      setSavedReviews(persisted);
+      setHasHydratedReviews(true);
     });
 
     return () => {
@@ -103,13 +110,9 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!hasHydratedReviewRef.current || !savedReviewSnapshot) return;
-    writePersistedReviewState({
-      version: 1,
-      savedReviewSnapshot,
-      reviewDraftRows,
-    });
-  }, [savedReviewSnapshot, reviewDraftRows]);
+    if (!hasHydratedRef.current) return;
+    writePersistedReviews(savedReviews);
+  }, [savedReviews]);
 
   function setWmsData(
     rows: IndexedImportRow<WmsInventoryRow>[],
@@ -156,10 +159,19 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
   function saveRecommendationForReview(
     snapshotInput: Omit<SavedReviewSnapshot, "savedAt">,
-  ) {
+  ): SavedReviewRecord {
+    const existing = savedReviews.find(
+      (record) => record.snapshot.key === snapshotInput.key,
+    );
+    if (existing) return existing;
+
+    const nowIso = new Date().toISOString();
+    reviewCounterRef.current += 1;
+    const id = `rev-${Date.now().toString(36)}-${reviewCounterRef.current}`;
+
     const clonedSnapshot: SavedReviewSnapshot = {
       ...snapshotInput,
-      savedAt: new Date().toISOString(),
+      savedAt: nowIso,
       selectedOrderNos: [...snapshotInput.selectedOrderNos],
       demandSnapshot: snapshotInput.demandSnapshot.map((item) => ({
         ...item,
@@ -170,45 +182,76 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         sources: group.sources.map((source) => ({ ...source })),
       })),
     };
+
     const initialRows = createReviewDraftRows(
       clonedSnapshot.recommendation.recommendation.allocations,
     );
-    rowIdCounterRef.current = initialRows.length;
-    setSavedReviewSnapshot(clonedSnapshot);
-    setReviewDraftRowsState(initialRows);
+    rowCountersRef.current.set(id, initialRows.length);
+
+    const record: SavedReviewRecord = {
+      id,
+      snapshot: clonedSnapshot,
+      draftRows: initialRows,
+      updatedAt: nowIso,
+    };
+
+    setSavedReviews((prev) => [record, ...prev]);
+    return record;
   }
 
-  function setReviewDraftRows(
+  function updateReviewDraftRows(
+    reviewId: string,
     updater:
       | ReviewAllocationRow[]
       | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
   ) {
-    setReviewDraftRowsState((prev) =>
-      typeof updater === "function" ? updater(prev) : updater,
+    const updatedAt = new Date().toISOString();
+    setSavedReviews((prev) =>
+      prev.map((record) => {
+        if (record.id !== reviewId) return record;
+        const nextRows =
+          typeof updater === "function" ? updater(record.draftRows) : updater;
+        return {
+          ...record,
+          draftRows: nextRows,
+          updatedAt,
+        };
+      }),
     );
   }
 
-  function resetReviewDraft() {
-    if (!savedReviewSnapshot) return;
-    const initialRows = createReviewDraftRows(
-      savedReviewSnapshot.recommendation.recommendation.allocations,
+  function resetReviewDraft(reviewId: string) {
+    const updatedAt = new Date().toISOString();
+    setSavedReviews((prev) =>
+      prev.map((record) => {
+        if (record.id !== reviewId) return record;
+        const initialRows = createReviewDraftRows(
+          record.snapshot.recommendation.recommendation.allocations,
+        );
+        rowCountersRef.current.set(reviewId, initialRows.length);
+        return {
+          ...record,
+          draftRows: initialRows,
+          updatedAt,
+        };
+      }),
     );
-    rowIdCounterRef.current = initialRows.length;
-    setReviewDraftRowsState(initialRows);
   }
 
-  function nextReviewRowId(): string {
-    rowIdCounterRef.current += 1;
-    return `review-row-custom-${rowIdCounterRef.current}`;
+  function deleteSavedReview(reviewId: string) {
+    rowCountersRef.current.delete(reviewId);
+    setSavedReviews((prev) => prev.filter((record) => record.id !== reviewId));
   }
 
-  const isReviewDirty = useMemo(() => {
-    if (!savedReviewSnapshot) return false;
-    return isReviewDraftModified(
-      reviewDraftRows,
-      savedReviewSnapshot.recommendation.recommendation.allocations,
-    );
-  }, [reviewDraftRows, savedReviewSnapshot]);
+  function nextReviewRowId(reviewId: string): string {
+    const target = savedReviews.find((record) => record.id === reviewId);
+    const currentCounter =
+      rowCountersRef.current.get(reviewId) ??
+      (target ? getNextReviewRowCounter(target.draftRows) : 0);
+    const next = currentCounter + 1;
+    rowCountersRef.current.set(reviewId, next);
+    return `review-row-custom-${next}`;
+  }
 
   const crossValidation = useMemo(() => {
     if (
@@ -270,17 +313,17 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         selectedShipments,
         selectionValidation,
         aggregatedDemand,
-        savedReviewSnapshot,
-        reviewDraftRows,
-        isReviewDirty,
+        savedReviews,
+        hasHydratedReviews,
         setWmsData,
         setOutboundData,
         setShipmentMode,
         toggleOrderNo,
         clearSelectedShipments,
         saveRecommendationForReview,
-        setReviewDraftRows,
+        updateReviewDraftRows,
         resetReviewDraft,
+        deleteSavedReview,
         nextReviewRowId,
       }}
     >

@@ -477,3 +477,38 @@ export function isReviewDraftModified(
 
   return left.some((value, index) => value !== right[index]);
 }
+
+export type PrintLevelScope = "level-1" | "level-2-plus" | "combined";
+
+export function isLevelOneOrStagingLocation(location: ParsedLocation): boolean {
+  return location.locationType === "staging" || location.level === 1;
+}
+
+export function isLevelTwoOrAboveLocation(location: ParsedLocation): boolean {
+  return location.locationType === "rack" && (location.level ?? 0) >= 2;
+}
+
+export function filterAndSortRowsForPrint(
+  rows: readonly ReviewAllocationRow[],
+  scope: PrintLevelScope,
+): ReviewAllocationRow[] {
+  const filtered = rows.filter((row) => {
+    if (scope === "combined") return true;
+    if (scope === "level-1") return isLevelOneOrStagingLocation(row.location);
+    return isLevelTwoOrAboveLocation(row.location);
+  });
+
+  return filtered
+    .map((row, index) => ({ row, index }))
+    .sort(
+      (a, b) =>
+        compareAllocationByStagingProximity(a.row, b.row) ||
+        a.row.contactOrderNo.localeCompare(b.row.contactOrderNo, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }) ||
+        a.index - b.index,
+    )
+    .map(({ row }) => row);
+}
+

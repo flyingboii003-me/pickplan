@@ -1,34 +1,57 @@
 "use client";
 
-import type { ReviewShipmentGroup } from "@/modules/picking";
+import type { PrintLevelScope, ReviewAllocationRow } from "@/modules/picking";
 
 interface PickingListPrintProps {
+  scope: PrintLevelScope;
   customerNo: string;
   customerName: string;
   selectedOrderNos: readonly string[];
   clusterZones: readonly string[];
   mainPairIndex: number;
-  groups: readonly ReviewShipmentGroup[];
-  totalQty: number;
-  locationCount: number;
+  rows: readonly ReviewAllocationRow[];
   printedAt: string;
 }
 
+function getScopeLabel(
+  scope: PrintLevelScope,
+  hasStagingRows: boolean,
+): string {
+  if (scope === "level-1") {
+    return hasStagingRows ? "Rak Level 1 & Staging" : "Rak Level 1";
+  }
+  if (scope === "level-2-plus") {
+    return "Rak Level 2 ke Atas";
+  }
+  return "Gabungan (Level 1, Staging & Level 2+)";
+}
+
 export function PickingListPrint({
+  scope,
   customerNo,
   customerName,
   selectedOrderNos,
   clusterZones,
   mainPairIndex,
-  groups,
-  totalQty,
-  locationCount,
+  rows,
   printedAt,
 }: PickingListPrintProps) {
-  const groupOffsets = groups.reduce<number[]>((offsets, group, index) => {
-    if (index === 0) return [0];
-    return [...offsets, offsets[index - 1] + groups[index - 1].rows.length];
-  }, []);
+  const hasStagingRows = rows.some(
+    (row) => row.location.locationType === "staging",
+  );
+  const scopeLabel = getScopeLabel(scope, hasStagingRows);
+  const totalQty = rows.reduce(
+    (sum, row) => sum + (Number.isFinite(row.qty) && row.qty > 0 ? row.qty : 0),
+    0,
+  );
+  const uniqueLocations = new Set(rows.map((row) => row.locationNo));
+  const includedShipments = [
+    ...new Set(rows.map((row) => row.contactOrderNo)),
+  ].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+  );
+  const displayShipments =
+    includedShipments.length > 0 ? includedShipments : selectedOrderNos;
 
   return (
     <section
@@ -39,10 +62,11 @@ export function PickingListPrint({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-black">
-              Picking List
+              Picking List — {scopeLabel}
             </h1>
             <p className="mt-0.5 text-xs text-neutral-700">
-              Dokumen operasional picking outbound gudang
+              Dokumen operasional picking outbound gudang (urut lokasi terdekat
+              staging)
             </p>
           </div>
           <div className="text-right text-xs text-neutral-800">
@@ -57,16 +81,16 @@ export function PickingListPrint({
           <div>
             <span className="font-semibold">Customer: </span>
             <span>
-              {customerName} ({customerNo})
+              {customerName || "—"} ({customerNo || "—"})
             </span>
           </div>
           <div className="col-span-2">
             <span className="font-semibold">Shipment: </span>
-            <span className="font-mono">{selectedOrderNos.join(", ")}</span>
+            <span className="font-mono">{displayShipments.join(", ")}</span>
           </div>
           <div>
             <span className="font-semibold">Total Lokasi: </span>
-            <span className="tabular-nums">{locationCount}</span>
+            <span className="tabular-nums">{uniqueLocations.size}</span>
           </div>
           <div>
             <span className="font-semibold">Total Karton: </span>
@@ -75,8 +99,8 @@ export function PickingListPrint({
             </span>
           </div>
           <div>
-            <span className="font-semibold">Jumlah Shipment: </span>
-            <span className="tabular-nums">{groups.length}</span>
+            <span className="font-semibold">Total Item: </span>
+            <span className="tabular-nums">{rows.length} baris</span>
           </div>
         </div>
       </div>
@@ -110,58 +134,37 @@ export function PickingListPrint({
             </th>
           </tr>
         </thead>
-        {groups.map((group, groupIndex) => (
-          <tbody key={group.contactOrderNo}>
-            <tr className="bg-neutral-50 break-inside-avoid">
-              <td
-                colSpan={8}
-                className="border border-black px-2 py-1 text-[11px] font-semibold"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono">
-                    Shipment: {group.contactOrderNo}
-                  </span>
-                  <span className="font-normal tabular-nums">
-                    {group.locationCount} lokasi ·{" "}
-                    {group.totalQty.toLocaleString("id-ID")} karton
-                  </span>
-                </div>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={row.rowId} className="break-inside-avoid">
+              <td className="border border-black px-1.5 py-2 text-center tabular-nums">
+                {index + 1}
               </td>
+              <td className="border border-black px-1.5 py-2 font-mono">
+                {row.contactOrderNo}
+              </td>
+              <td className="border border-black px-1.5 py-2 font-mono font-semibold">
+                {row.locationNo}
+              </td>
+              <td className="border border-black px-1.5 py-2 font-mono">
+                {row.productNo}
+              </td>
+              <td className="border border-black px-1.5 py-2">
+                {row.productName}
+              </td>
+              <td className="border border-black px-1.5 py-2 text-right font-semibold tabular-nums">
+                {row.qty.toLocaleString("id-ID")}
+              </td>
+              <td className="border border-black px-1.5 py-2 text-center">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3.5 w-3.5 border border-black"
+                />
+              </td>
+              <td className="border border-black px-1.5 py-2">&nbsp;</td>
             </tr>
-            {group.rows.map((row, rowIndex) => {
-              const rowNumber = groupOffsets[groupIndex] + rowIndex + 1;
-              return (
-                <tr key={row.rowId} className="break-inside-avoid">
-                  <td className="border border-black px-1.5 py-2 text-center tabular-nums">
-                    {rowNumber}
-                  </td>
-                  <td className="border border-black px-1.5 py-2 font-mono">
-                    {row.contactOrderNo}
-                  </td>
-                  <td className="border border-black px-1.5 py-2 font-mono font-semibold">
-                    {row.locationNo}
-                  </td>
-                  <td className="border border-black px-1.5 py-2 font-mono">
-                    {row.productNo}
-                  </td>
-                  <td className="border border-black px-1.5 py-2">
-                    {row.productName}
-                  </td>
-                  <td className="border border-black px-1.5 py-2 text-right font-semibold tabular-nums">
-                    {row.qty.toLocaleString("id-ID")}
-                  </td>
-                  <td className="border border-black px-1.5 py-2 text-center">
-                    <span
-                      aria-hidden="true"
-                      className="inline-block h-3.5 w-3.5 border border-black"
-                    />
-                  </td>
-                  <td className="border border-black px-1.5 py-2">&nbsp;</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        ))}
+          ))}
+        </tbody>
       </table>
 
       <div className="mt-6 grid grid-cols-2 gap-8 break-inside-avoid pt-2 text-xs text-black">

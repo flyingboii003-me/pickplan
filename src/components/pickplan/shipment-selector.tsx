@@ -32,7 +32,7 @@ export function ShipmentSelector() {
     selectedShipments,
     selectionValidation,
     aggregatedDemand,
-    savedReviewSnapshot,
+    savedReviews,
     setShipmentMode,
     toggleOrderNo,
     clearSelectedShipments,
@@ -90,11 +90,18 @@ export function ShipmentSelector() {
       ? generatedRecommendation.result
       : null;
 
-  const isCurrentRecommendationSaved = Boolean(
-    generatedRecommendation &&
-      generatedRecommendation.key === recommendationKey &&
-      savedReviewSnapshot?.key === generatedRecommendation.token,
-  );
+  const savedRecordForCurrent = useMemo(() => {
+    if (!generatedRecommendation || generatedRecommendation.key !== recommendationKey) {
+      return null;
+    }
+    return (
+      savedReviews.find(
+        (record) => record.snapshot.key === generatedRecommendation.token,
+      ) ?? null
+    );
+  }, [generatedRecommendation, recommendationKey, savedReviews]);
+
+  const isCurrentRecommendationSaved = Boolean(savedRecordForCurrent);
 
   function handleSaveForReview() {
     if (!recommendation || !generatedRecommendation || !stockResult) return;
@@ -236,9 +243,9 @@ export function ShipmentSelector() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader>
-            <CardDescription>Stok Eligible</CardDescription>
-            <CardTitle className="text-lg">
-              {stockResult ? `${stockResult.totalEligibleQty} karton` : "-"}
+            <CardDescription className="font-medium">Stok Eligible</CardDescription>
+            <CardTitle className="text-xl font-bold tabular-nums">
+              {stockResult ? `${stockResult.totalEligibleQty.toLocaleString("id-ID")} karton` : "-"}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">
@@ -250,8 +257,8 @@ export function ShipmentSelector() {
 
         <Card>
           <CardHeader>
-            <CardDescription>Shipment Tersedia</CardDescription>
-            <CardTitle className="text-lg">{shipments.length}</CardTitle>
+            <CardDescription className="font-medium">Shipment Tersedia</CardDescription>
+            <CardTitle className="text-xl font-bold tabular-nums">{shipments.length}</CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">
             {selectedShipments.length} shipment dipilih
@@ -260,12 +267,12 @@ export function ShipmentSelector() {
 
         <Card>
           <CardHeader>
-            <CardDescription>Kebutuhan Terpilih</CardDescription>
-            <CardTitle className="text-lg">{aggregatedDemand.length} SKU</CardTitle>
+            <CardDescription className="font-medium">Kebutuhan Terpilih</CardDescription>
+            <CardTitle className="text-xl font-bold tabular-nums">{aggregatedDemand.length} SKU</CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">
             Total{" "}
-            {aggregatedDemand.reduce((sum, item) => sum + item.totalQty, 0)} karton
+            {aggregatedDemand.reduce((sum, item) => sum + item.totalQty, 0).toLocaleString("id-ID")} karton
           </CardContent>
         </Card>
       </div>
@@ -485,10 +492,10 @@ export function ShipmentSelector() {
                 <Badge variant={recommendation.recommendation.isComplete ? "success" : "warning"}>
                   {recommendation.recommendation.isComplete ? "Kebutuhan terpenuhi" : "Stok kurang"}
                 </Badge>
-                {isCurrentRecommendationSaved ? (
+                {isCurrentRecommendationSaved && savedRecordForCurrent ? (
                   <>
                     <Badge variant="success">Tersimpan untuk review</Badge>
-                    <Link href="/review">
+                    <Link href={`/review/${savedRecordForCurrent.id}`}>
                       <Button type="button" size="sm" variant="outline">
                         Buka Review &amp; PDF
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -509,35 +516,28 @@ export function ShipmentSelector() {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              {savedReviewSnapshot && !isCurrentRecommendationSaved && (
-                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                  Menyimpan hasil ini akan menggantikan rekomendasi yang sedang
-                  tersimpan di menu <strong className="font-medium text-foreground">Review &amp; PDF</strong>{" "}
-                  ({savedReviewSnapshot.selectedOrderNos.join(", ")}).
-                </p>
-              )}
               <div className="grid gap-3 sm:grid-cols-4">
-                <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Final Score" description="Nilai gabungan untuk membandingkan alternatif cluster. Skor mempertimbangkan cakupan kebutuhan, jarak zona, dan efisiensi jumlah lokasi." /></p>
-                  <p className="text-lg font-semibold tabular-nums">
+                <div className="rounded-lg border border-border px-3.5 py-2.5">
+                  <p className="text-xs font-medium text-muted-foreground"><InfoTooltip term="Final Score" description="Nilai gabungan untuk membandingkan alternatif cluster. Skor mempertimbangkan cakupan kebutuhan, jarak zona, dan efisiensi jumlah lokasi." /></p>
+                  <p className="mt-0.5 text-xl font-bold text-foreground tabular-nums">
                     {(recommendation.score.finalScore * 100).toFixed(2)}%
                   </p>
                 </div>
-                <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Coverage" description="Ukuran seberapa banyak SKU dan jumlah karton yang dapat dipenuhi oleh cluster." /></p>
-                  <p className="text-lg font-semibold tabular-nums">
+                <div className="rounded-lg border border-border px-3.5 py-2.5">
+                  <p className="text-xs font-medium text-muted-foreground"><InfoTooltip term="Coverage" description="Ukuran seberapa banyak SKU dan jumlah karton yang dapat dipenuhi oleh cluster." /></p>
+                  <p className="mt-0.5 text-xl font-bold text-foreground tabular-nums">
                     {(recommendation.score.coverageScore * 100).toFixed(2)}%
                   </p>
                 </div>
-                <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Lokasi Picking" description="Jumlah lokasi berbeda yang perlu dikunjungi picker untuk mengambil seluruh alokasi." /></p>
-                  <p className="text-lg font-semibold tabular-nums">
+                <div className="rounded-lg border border-border px-3.5 py-2.5">
+                  <p className="text-xs font-medium text-muted-foreground"><InfoTooltip term="Lokasi Picking" description="Jumlah lokasi berbeda yang perlu dikunjungi picker untuk mengambil seluruh alokasi." /></p>
+                  <p className="mt-0.5 text-xl font-bold text-foreground tabular-nums">
                     {recommendation.recommendation.locationCount}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="text-xs text-muted-foreground"><InfoTooltip term="Alokasi" description="Jumlah karton yang berhasil dibagikan ke lokasi stok untuk memenuhi kebutuhan shipment." /></p>
-                  <p className="text-lg font-semibold tabular-nums">
+                <div className="rounded-lg border border-border px-3.5 py-2.5">
+                  <p className="text-xs font-medium text-muted-foreground"><InfoTooltip term="Alokasi" description="Jumlah karton yang berhasil dibagikan ke lokasi stok untuk memenuhi kebutuhan shipment." /></p>
+                  <p className="mt-0.5 text-xl font-bold text-foreground tabular-nums">
                     {recommendation.recommendation.allocatedQty.toLocaleString("id-ID")} /{" "}
                     {recommendation.recommendation.totalDemandQty.toLocaleString("id-ID")} karton
                   </p>
@@ -609,12 +609,12 @@ export function ShipmentSelector() {
                           </tr>
                           {group.allocations.map((allocation, index) => (
                             <tr key={`${allocation.contactOrderNo}-${allocation.productNo}-${allocation.locationNo}-${index}`}>
-                              <td className="whitespace-nowrap px-3 py-2 font-mono">{allocation.locationNo}</td>
-                              <td className="px-3 py-2">
-                                <div className="whitespace-nowrap font-mono">{allocation.productNo}</div>
+                              <td className="whitespace-nowrap px-3 py-2.5 font-mono font-bold text-foreground">{allocation.locationNo}</td>
+                              <td className="px-3 py-2.5">
+                                <div className="whitespace-nowrap font-mono font-semibold text-foreground">{allocation.productNo}</div>
                                 <div className="mt-0.5 min-w-40 text-muted-foreground">{allocation.productName || getProductName(allocation.productNo)}</div>
                               </td>
-                              <td className="px-3 py-2 text-right tabular-nums">{allocation.qty}</td>
+                              <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground tabular-nums">{allocation.qty}</td>
                               <td className="px-3 py-2 text-muted-foreground">
                                 {allocation.sources.map((source, sourceIndex) => (
                                   <span key={sourceIndex}>

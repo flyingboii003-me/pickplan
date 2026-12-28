@@ -32,12 +32,12 @@ function SidebarItem({
   const active = !item.disabled && isRouteActive(pathname, item.href);
 
   const itemClass = cn(
-    "flex w-full items-center gap-3 rounded-md px-3 py-[7px] text-left text-[13px] font-medium transition-colors duration-150",
+    "flex w-full items-center gap-3 rounded-md px-3 py-[7px] text-left text-[13px] transition-colors duration-150",
     active
-      ? "bg-primary/10 text-primary"
+      ? "bg-primary/10 font-semibold text-primary"
       : item.disabled
-        ? "cursor-not-allowed text-muted-foreground/70"
-        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-foreground",
+        ? "cursor-not-allowed font-normal text-muted-foreground/65"
+        : "font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-foreground",
     collapsed && "justify-center px-2",
   );
 

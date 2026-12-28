@@ -5,6 +5,7 @@ import {
   buildEligibleStockPool,
   changeReviewRowLocation,
   createReviewDraftRows,
+  filterAndSortRowsForPrint,
   getEligibleLocationOptions,
   groupReviewRowsByShipment,
   isReviewDraftModified,
@@ -191,5 +192,46 @@ test("groupReviewRowsByShipment groups by shipment number and keeps staging clos
   assert.deepEqual(
     groups[1].rows.map((row) => row.locationNo),
     ["NK-01-01", "DN-01-01"],
+  );
+});
+
+test("filterAndSortRowsForPrint separates Level 1/Staging from Level 2+ and sorts flat by staging proximity", () => {
+  const rows = createReviewDraftRows([
+    makeAllocation("SO-2", "SKU-A", "NK-01-03", 4),
+    makeAllocation("SO-1", "SKU-B", "DN-01-01", 2),
+    makeAllocation("SO-2", "SKU-C", "LN-02-02", 5),
+    makeAllocation("SO-1", "SKU-D", "NK-02-01", 3),
+    makeAllocation("SO-3", "SKU-E", "STG-A-001", 6),
+    makeAllocation("SO-1", "SKU-F", "NK-01-01", 1),
+  ]);
+
+  const levelOne = filterAndSortRowsForPrint(rows, "level-1");
+  assert.deepEqual(
+    levelOne.map((row) => `${row.locationNo}:${row.contactOrderNo}`),
+    [
+      "STG-A-001:SO-3",
+      "NK-01-01:SO-1",
+      "NK-02-01:SO-1",
+      "DN-01-01:SO-1",
+    ],
+  );
+
+  const levelTwoPlus = filterAndSortRowsForPrint(rows, "level-2-plus");
+  assert.deepEqual(
+    levelTwoPlus.map((row) => `${row.locationNo}:${row.contactOrderNo}`),
+    ["NK-01-03:SO-2", "LN-02-02:SO-2"],
+  );
+
+  const combined = filterAndSortRowsForPrint(rows, "combined");
+  assert.deepEqual(
+    combined.map((row) => row.locationNo),
+    [
+      "STG-A-001",
+      "NK-01-01",
+      "NK-01-03",
+      "NK-02-01",
+      "LN-02-02",
+      "DN-01-01",
+    ],
   );
 });

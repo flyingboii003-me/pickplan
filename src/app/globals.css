@@ -161,9 +161,10 @@ input[type="radio"] {
   .data-table thead th {
     font-size: var(--text-2xs);
     line-height: var(--text-2xs--line-height);
-    font-weight: 600;
-    letter-spacing: 0.04em;
+    font-weight: 700;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
+    color: var(--muted-foreground);
     white-space: nowrap;
   }
   .data-table tbody tr {
