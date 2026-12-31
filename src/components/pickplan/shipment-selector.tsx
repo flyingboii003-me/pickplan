@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Loader2, RefreshCw, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, RefreshCw, Search } from "lucide-react";
 import {
   Badge,
   Button,
@@ -67,6 +67,10 @@ export function ShipmentSelector() {
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   const [isSavingRecommendation, setIsSavingRecommendation] = useState(false);
   const [saveRecommendationError, setSaveRecommendationError] = useState<string | null>(null);
+  const [saveSuccessNotice, setSaveSuccessNotice] = useState<{
+    id: string;
+    referenceCode: string;
+  } | null>(null);
   const solverWorkerRef = useRef<Worker | null>(null);
   const generationCounterRef = useRef(0);
 
@@ -76,10 +80,12 @@ export function ShipmentSelector() {
     };
   }, []);
 
+  // Key follows the selected shipments and demand only so saving the current
+  // recommendation (which immediately updates effectiveWmsRows / PI Plan Qty)
+  // does not unmount RecommendationPanel before the user sees confirmation.
   const recommendationKey = [
     [...selectedOrderNos].sort().join(","),
     JSON.stringify(aggregatedDemand),
-    stockResult ? JSON.stringify(stockResult.eligibleGroups) : "",
   ].join("|");
 
   const recommendation =
@@ -110,9 +116,10 @@ export function ShipmentSelector() {
       return;
     }
     setSaveRecommendationError(null);
+    setSaveSuccessNotice(null);
     setIsSavingRecommendation(true);
     try {
-      await saveRecommendationForReview({
+      const savedSummary = await saveRecommendationForReview({
         key: generatedRecommendation.token,
         customerNo: selectionValidation.customerNo ?? "",
         customerName: selectionValidation.customerName ?? "",
@@ -120,6 +127,10 @@ export function ShipmentSelector() {
         demandSnapshot: aggregatedDemand,
         eligibleGroupsSnapshot: stockResult.eligibleGroups,
         recommendation,
+      });
+      setSaveSuccessNotice({
+        id: savedSummary.id,
+        referenceCode: savedSummary.referenceCode,
       });
     } catch (error) {
       setSaveRecommendationError(
@@ -151,6 +162,8 @@ export function ShipmentSelector() {
     setIsGeneratingRecommendation(true);
     setRecommendationProgress("Menyiapkan optimasi...");
     setRecommendationError(null);
+    setSaveRecommendationError(null);
+    setSaveSuccessNotice(null);
     setGeneratedRecommendation(null);
 
     try {
@@ -192,7 +205,7 @@ export function ShipmentSelector() {
         generationCounterRef.current += 1;
         setGeneratedRecommendation({
           key: recommendationKey,
-          token: `${recommendationKey}::run-${generationCounterRef.current}`,
+          token: `${recommendationKey}::run-${Date.now().toString(36)}-${generationCounterRef.current}`,
           result: event.data.result,
         });
       };
@@ -547,6 +560,47 @@ export function ShipmentSelector() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {saveSuccessNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-xs text-foreground"
+        >
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+            <div>
+              <p className="font-semibold">
+                Rekomendasi picking berhasil disimpan untuk Review
+              </p>
+              <p className="mt-0.5 text-muted-foreground">
+                Kode:{" "}
+                <span className="font-mono font-semibold text-foreground">
+                  {saveSuccessNotice.referenceCode}
+                </span>{" "}
+                · Stok efektif (PI Plan Qty) telah diperbarui.
+              </p>
+            </div>
+          </div>
+          <Link href={`/review/${saveSuccessNotice.id}`}>
+            <Button type="button" size="sm" variant="outline">
+              Buka Review &amp; PDF
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      {isSavingRecommendation && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-4 py-2.5 text-xs font-medium text-foreground"
+        >
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+          Menyimpan rekomendasi picking ke Firebase untuk Review...
+        </div>
       )}
 
       {recommendation && (

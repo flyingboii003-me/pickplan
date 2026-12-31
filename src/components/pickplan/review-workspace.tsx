@@ -26,6 +26,7 @@ import {
   formatNumber,
   getLocationTypeNote,
 } from "@/lib/format";
+import { resolveReviewEligibleGroups } from "@/modules/inventory";
 import {
   addReviewRow,
   buildEligibleStockPool,
@@ -129,8 +130,14 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
 
   const stockPool = useMemo(() => {
     if (!savedReviewSnapshot) return new Map();
-    return buildEligibleStockPool(savedReviewSnapshot.eligibleGroupsSnapshot);
-  }, [savedReviewSnapshot]);
+    const otherReviews = savedReviews.filter((item) => item.id !== reviewId);
+    const eligibleGroups = resolveReviewEligibleGroups({
+      liveWmsRows: wmsRows.map((entry) => entry.data),
+      otherReviews,
+      snapshotGroups: savedReviewSnapshot.eligibleGroupsSnapshot,
+    });
+    return buildEligibleStockPool(eligibleGroups);
+  }, [savedReviewSnapshot, savedReviews, reviewId, wmsRows]);
 
   const groupedRows = useMemo(
     () => groupReviewRowsByShipment(reviewDraftRows),

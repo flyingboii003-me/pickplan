@@ -17,7 +17,7 @@ import {
   type IndexedImportRow,
 } from "@/modules/import";
 import {
-  applyPiPlanToWmsEntries,
+  applyReviewReservationsToWmsEntries,
   buildEligibleStockGroups,
   calculateReservedPiPlanBySkuLocation,
   type StockProcessingResult,
@@ -218,36 +218,44 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       );
     }
 
-    if (reviewsResult.status === "fulfilled") {
-      setSavedReviewSummaries(reviewsResult.value);
-      const detailResults = await Promise.allSettled(
-        reviewsResult.value.map((summary) => loadSavedReviewDetail(summary.id)),
-      );
-      const loadedDetails: SavedReviewRecord[] = [];
-      for (const detail of detailResults) {
-        if (detail.status === "fulfilled" && detail.value) {
-          loadedDetails.push(detail.value);
-          rowCountersRef.current.set(
-            detail.value.id,
-            getNextReviewRowCounter(detail.value.draftRows),
+      if (reviewsResult.status === "fulfilled") {
+        setSavedReviewSummaries(reviewsResult.value);
+        const detailResults = await Promise.allSettled(
+          reviewsResult.value.map((summary) => loadSavedReviewDetail(summary.id)),
+        );
+        const loadedDetails: SavedReviewRecord[] = [];
+        let failedDetailCount = 0;
+        for (const detail of detailResults) {
+          if (detail.status === "fulfilled" && detail.value) {
+            loadedDetails.push(detail.value);
+            rowCountersRef.current.set(
+              detail.value.id,
+              getNextReviewRowCounter(detail.value.draftRows),
+            );
+          } else if (detail.status === "rejected") {
+            failedDetailCount += 1;
+          }
+        }
+        if (failedDetailCount > 0) {
+          errors.push(
+            `Detail Review: ${failedDetailCount} rekomendasi gagal dimuat sehingga reservasi PI Plan Qty mungkin belum lengkap.`,
           );
         }
+        setSavedReviews(loadedDetails);
+      } else {
+        errors.push(
+          `Daftar Review: ${formatFirestoreErrorMessage(
+            reviewsResult.reason,
+            "Gagal memuat daftar review dari Firebase.",
+          )}`,
+        );
       }
-      setSavedReviews(loadedDetails);
-    } else {
-      errors.push(
-        `Daftar Review: ${formatFirestoreErrorMessage(
-          reviewsResult.reason,
-          "Gagal memuat daftar review dari Firebase.",
-        )}`,
-      );
-    }
 
-    setLegacyLocalReviewsCount(readPersistedReviews().length);
-    setWorkspaceError(errors.length > 0 ? errors.join(" · ") : null);
-    setHasHydratedWorkspace(true);
-    setHasHydratedReviews(true);
-  }, [user]);
+      setLegacyLocalReviewsCount(readPersistedReviews().length);
+      setWorkspaceError(errors.length > 0 ? errors.join(" · ") : null);
+      setHasHydratedWorkspace(true);
+      setHasHydratedReviews(true);
+    }, [user]);
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -257,7 +265,7 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       loadActiveWmsDataset(),
       loadOutboundDataset(),
       loadSavedReviewSummaries(),
-    ]).then(([wmsResult, outboundResult, reviewsResult]) => {
+    ]).then(async ([wmsResult, outboundResult, reviewsResult]) => {
       if (cancelled) return;
       const errors: string[] = [];
 
@@ -288,27 +296,35 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
       if (reviewsResult.status === "fulfilled") {
         setSavedReviewSummaries(reviewsResult.value);
-        void Promise.allSettled(
+        const detailResults = await Promise.allSettled(
           reviewsResult.value.map((summary) => loadSavedReviewDetail(summary.id)),
-        ).then((detailResults) => {
-          if (cancelled) return;
-          const loadedDetails: SavedReviewRecord[] = [];
-          for (const detail of detailResults) {
-            if (detail.status === "fulfilled" && detail.value) {
-              loadedDetails.push(detail.value);
-              rowCountersRef.current.set(
-                detail.value.id,
-                getNextReviewRowCounter(detail.value.draftRows),
-              );
-            }
+        );
+        if (cancelled) return;
+
+        const loadedDetails: SavedReviewRecord[] = [];
+        let failedDetailCount = 0;
+        for (const detail of detailResults) {
+          if (detail.status === "fulfilled" && detail.value) {
+            loadedDetails.push(detail.value);
+            rowCountersRef.current.set(
+              detail.value.id,
+              getNextReviewRowCounter(detail.value.draftRows),
+            );
+          } else if (detail.status === "rejected") {
+            failedDetailCount += 1;
           }
-          setSavedReviews((prev) => {
-            const byId = new Map(prev.map((item) => [item.id, item]));
-            for (const item of loadedDetails) {
-              byId.set(item.id, item);
-            }
-            return Array.from(byId.values());
-          });
+        }
+        if (failedDetailCount > 0) {
+          errors.push(
+            `Detail Review: ${failedDetailCount} rekomendasi gagal dimuat sehingga reservasi PI Plan Qty mungkin belum lengkap.`,
+          );
+        }
+        setSavedReviews((prev) => {
+          const byId = new Map(prev.map((item) => [item.id, item]));
+          for (const item of loadedDetails) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values());
         });
       } else {
         errors.push(
@@ -626,8 +642,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   );
 
   const effectiveWmsRows = useMemo(
-    () => applyPiPlanToWmsEntries(wmsRows, reservedPiPlanBySkuLocation),
-    [wmsRows, reservedPiPlanBySkuLocation],
+    () => applyReviewReservationsToWmsEntries(wmsRows, savedReviews),
+    [wmsRows, savedReviews],
   );
 
   const stockResult = useMemo(() => {

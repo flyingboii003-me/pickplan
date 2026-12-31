@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, BookmarkCheck } from "lucide-react";
+import { ArrowRight, BookmarkCheck, CheckCircle2, Loader2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -78,7 +78,11 @@ export function RecommendationPanel({
                 onClick={onSaveForReview}
                 disabled={isSaving || plan.allocations.length === 0}
               >
-                <BookmarkCheck className="h-3.5 w-3.5" />
+                {isSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <BookmarkCheck className="h-3.5 w-3.5" />
+                )}
                 {isSaving ? "Menyimpan..." : "Simpan untuk Review"}
               </Button>
             )}
@@ -86,9 +90,16 @@ export function RecommendationPanel({
         </CardHeader>
         <CardContent className="space-y-4">
           {isSaved && savedRecord?.referenceCode && (
-            <div className="rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs text-foreground">
-              Kode rekomendasi tersimpan:{" "}
-              <span className="font-mono font-semibold">{savedRecord.referenceCode}</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
+              <span>
+                Berhasil disimpan untuk Review · Kode:{" "}
+                <span className="font-mono font-semibold">{savedRecord.referenceCode}</span>
+              </span>
             </div>
           )}
           {saveError && (
