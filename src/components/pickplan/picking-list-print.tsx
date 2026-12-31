@@ -5,6 +5,7 @@ import type { PrintLevelScope, ReviewAllocationRow } from "@/modules/picking";
 
 interface PickingListPrintProps {
   scope: PrintLevelScope;
+  referenceCode?: string;
   customerNo: string;
   customerName: string;
   selectedOrderNos: readonly string[];
@@ -29,6 +30,7 @@ function getScopeLabel(
 
 export function PickingListPrint({
   scope,
+  referenceCode,
   customerNo,
   customerName,
   selectedOrderNos,
@@ -71,6 +73,11 @@ export function PickingListPrint({
             </p>
           </div>
           <div className="text-right text-xs text-neutral-800">
+            {referenceCode && (
+              <p className="mb-0.5 font-mono font-bold text-black">
+                {referenceCode}
+              </p>
+            )}
             <p>Tanggal cetak: {printedAt}</p>
             <p className="mt-0.5 font-mono">
               Cluster: Pair {mainPairIndex} ({clusterZones.join(", ")})

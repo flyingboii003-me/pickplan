@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { PackageCheck, X } from "lucide-react";
+import { LogOut, PackageCheck, X } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { navigation, type NavItem } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +57,7 @@ function SidebarItem({
 
 export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
+  const { profile, signOut } = useAuth();
 
   return (
     <>
@@ -131,6 +133,37 @@ export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
             ))}
           </div>
         </nav>
+
+        {profile && (
+          <div className="border-t border-sidebar-border p-3">
+            <div
+              className={cn(
+                "flex items-center gap-2.5",
+                isCollapsed ? "flex-col justify-center" : "justify-between",
+              )}
+            >
+              {!isCollapsed && (
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-foreground">
+                    {profile.displayName}
+                  </p>
+                  <p className="truncate font-mono text-2xs text-muted-foreground">
+                    @{profile.username}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                title="Keluar"
+                aria-label="Keluar"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-destructive"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </aside>
     </>
   );

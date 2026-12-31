@@ -5,6 +5,10 @@ export const SAVED_REVIEWS_STORAGE_KEY = "pickplan:saved-reviews:v2";
 
 export interface SavedReviewRecord {
   id: string;
+  referenceCode?: string;
+  dateKey?: string;
+  sequenceNo?: number;
+  createdByUsername?: string;
   snapshot: SavedReviewSnapshot;
   draftRows: ReviewAllocationRow[];
   updatedAt: string;

@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import {
   importOutboundFromBuffer,
   importOutboundFromText,
@@ -10,8 +12,13 @@ import {
   importWmsFromText,
   OUTBOUND_REQUIRED_COLUMNS,
   WMS_REQUIRED_COLUMNS,
+  type IndexedImportRow,
 } from "@/modules/import";
-import { validateOutboundImport, validateWmsImport } from "@/modules/validation";
+import {
+  validateOutboundImport,
+  validateWmsImport,
+  type DatasetValidationResult,
+} from "@/modules/validation";
 import type { PlanOutboundRow, WmsInventoryRow } from "@/types";
 import { DataImportPanel, type PreviewColumn } from "./data-import-panel";
 import { usePickplan } from "./pickplan-provider";
@@ -43,23 +50,133 @@ const OUTBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanOutboundRow>[] = [
 export function PickplanWorkspace() {
   const {
     wmsRows,
+    wmsMeta,
     wmsValidation,
     outboundRows,
     outboundValidation,
     crossValidation,
     stockResult,
     shipments,
-    setWmsData,
-    setOutboundData,
+    hasHydratedWorkspace,
+    workspaceError,
+    commitWmsImport,
+    commitOutboundImport,
   } = usePickplan();
+
+  const [wmsSaving, setWmsSaving] = useState(false);
+  const [wmsStatus, setWmsStatus] = useState<string | null>(null);
+  const [wmsSaveError, setWmsSaveError] = useState<string | null>(null);
+
+  const [outboundSaving, setOutboundSaving] = useState(false);
+  const [outboundStatus, setOutboundStatus] = useState<string | null>(null);
+  const [outboundSaveError, setOutboundSaveError] = useState<string | null>(null);
+
+  async function handleWmsChange(
+    rows: IndexedImportRow<WmsInventoryRow>[],
+    validation: DatasetValidationResult | null,
+    fileName: string | null,
+  ) {
+    setWmsSaveError(null);
+    if (!validation || rows.length === 0) {
+      setWmsStatus(null);
+      return;
+    }
+    if (!validation.isValidStructure || validation.hasErrors) {
+      setWmsStatus(
+        "Terdapat error validasi. Stok WMS aktif di database tetap dipertahankan.",
+      );
+      return;
+    }
+
+    setWmsSaving(true);
+    setWmsStatus("Memulai unggah batch stok WMS baru...");
+    try {
+      const nextMeta = await commitWmsImport(
+        rows,
+        validation,
+        fileName,
+        (message) => setWmsStatus(message),
+      );
+      setWmsStatus(
+        `Stok aktif diperbarui (${formatNumber(nextMeta.rowCount)} baris). Batch lama telah dibersihkan.`,
+      );
+    } catch (error) {
+      setWmsStatus(null);
+      setWmsSaveError(
+        error instanceof Error
+          ? error.message
+          : "Gagal menyimpan batch stok WMS baru. Stok aktif sebelumnya tetap aman.",
+      );
+    } finally {
+      setWmsSaving(false);
+    }
+  }
+
+  async function handleOutboundChange(
+    rows: IndexedImportRow<PlanOutboundRow>[],
+    validation: DatasetValidationResult | null,
+  ) {
+    setOutboundSaveError(null);
+    if (!validation || rows.length === 0) {
+      setOutboundStatus(null);
+      return;
+    }
+    if (!validation.isValidStructure || validation.hasErrors) {
+      setOutboundStatus(
+        "Terdapat error validasi. Plan Outbound di database belum diubah.",
+      );
+      return;
+    }
+
+    setOutboundSaving(true);
+    setOutboundStatus("Menyimpan shipment Plan Outbound...");
+    try {
+      const result = await commitOutboundImport(rows, validation);
+      setOutboundStatus(
+        `Tersimpan: ${result.addedCount} shipment baru ditambahkan, ${result.updatedCount} diperbarui (total ${result.totalShipments} shipment aktif).`,
+      );
+    } catch (error) {
+      setOutboundStatus(null);
+      setOutboundSaveError(
+        error instanceof Error
+          ? error.message
+          : "Gagal menyimpan Plan Outbound ke database.",
+      );
+    } finally {
+      setOutboundSaving(false);
+    }
+  }
 
   const canProceedToShipment =
     Boolean(wmsValidation?.isValidStructure) &&
     Boolean(outboundValidation?.isValidStructure) &&
     shipments.length > 0;
 
+  if (!hasHydratedWorkspace) {
+    return (
+      <Card>
+        <CardContent className="py-10 text-center text-sm text-muted-foreground">
+          Memuat stok WMS dan Plan Outbound dari Firebase...
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const wmsMetaNote = wmsMeta
+    ? `Batch aktif: ${wmsMeta.fileName} · ${formatNumber(wmsMeta.rowCount)} baris · oleh @${wmsMeta.updatedByUsername} (${formatDateTime(wmsMeta.updatedAtIso)})`
+    : null;
+
   return (
     <div className="space-y-6">
+      {workspaceError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive"
+        >
+          {workspaceError}
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <DataImportPanel
           title="WMS Inventory"
@@ -68,10 +185,15 @@ export function PickplanWorkspace() {
           pastePlaceholder={"Location No\tProduct No\tProduct Name\tAvailable Qty\tProduct Grade\tProduct State"}
           initialRows={wmsRows}
           initialValidation={wmsValidation}
+          statusMessage={wmsStatus ?? wmsMetaNote}
+          saveError={wmsSaveError}
+          isSaving={wmsSaving}
           importFromBuffer={importWmsFromBuffer}
           importFromText={importWmsFromText}
           validateResult={validateWmsImport}
-          onDataChange={setWmsData}
+          onDataChange={(rows, validation, fileName) => {
+            void handleWmsChange(rows, validation, fileName);
+          }}
         />
 
         <DataImportPanel
@@ -82,10 +204,20 @@ export function PickplanWorkspace() {
           downloadTemplateColumns={OUTBOUND_REQUIRED_COLUMNS}
           initialRows={outboundRows}
           initialValidation={outboundValidation}
+          statusMessage={
+            outboundStatus ??
+            (shipments.length > 0
+              ? `${shipments.length} shipment aktif tersimpan. Impor baru menambahkan atau memperbarui per Contact Order No.`
+              : null)
+          }
+          saveError={outboundSaveError}
+          isSaving={outboundSaving}
           importFromBuffer={importOutboundFromBuffer}
           importFromText={importOutboundFromText}
           validateResult={validateOutboundImport}
-          onDataChange={setOutboundData}
+          onDataChange={(rows, validation) => {
+            void handleOutboundChange(rows, validation);
+          }}
         />
       </div>
 
@@ -126,7 +258,7 @@ export function PickplanWorkspace() {
                     <strong className="text-foreground">
                       {stockResult.eligibleGroups.length} grup lokasi
                     </strong>{" "}
-                    ({stockResult.totalEligibleQty} karton)
+                    ({formatNumber(stockResult.totalEligibleQty)} karton)
                   </span>
                   <span>
                     Shipment tersedia:{" "}

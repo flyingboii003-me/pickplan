@@ -34,10 +34,17 @@ interface DataImportPanelProps<T> {
   downloadTemplateColumns?: readonly string[];
   initialRows?: IndexedImportRow<T>[];
   initialValidation?: DatasetValidationResult | null;
+  statusMessage?: string | null;
+  saveError?: string | null;
+  isSaving?: boolean;
   importFromBuffer: (buffer: ArrayBuffer) => TabularImportResult<T>;
   importFromText: (text: string) => TabularImportResult<T>;
   validateResult: (result: TabularImportResult<T>) => DatasetValidationResult;
-  onDataChange: (rows: IndexedImportRow<T>[], validation: DatasetValidationResult | null) => void;
+  onDataChange: (
+    rows: IndexedImportRow<T>[],
+    validation: DatasetValidationResult | null,
+    fileName: string | null,
+  ) => void;
 }
 
 type InputMode = "file" | "paste";
@@ -50,6 +57,9 @@ export function DataImportPanel<T>({
   downloadTemplateColumns,
   initialRows = [],
   initialValidation = null,
+  statusMessage = null,
+  saveError = null,
+  isSaving = false,
   importFromBuffer,
   importFromText,
   validateResult,
@@ -59,16 +69,21 @@ export function DataImportPanel<T>({
   const [mode, setMode] = useState<InputMode>("file");
   const [pastedText, setPastedText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
-  const [rows, setRows] = useState<IndexedImportRow<T>[]>(initialRows);
-  const [validation, setValidation] = useState<DatasetValidationResult | null>(initialValidation);
+  const [localRows, setLocalRows] = useState<IndexedImportRow<T>[] | null>(null);
+  const [localValidation, setLocalValidation] = useState<DatasetValidationResult | null>(null);
+  const [hasLocalOverride, setHasLocalOverride] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
 
-  function applyImport(result: TabularImportResult<T>) {
+  const rows = hasLocalOverride ? (localRows ?? []) : initialRows;
+  const validation = hasLocalOverride ? localValidation : initialValidation;
+
+  function applyImport(result: TabularImportResult<T>, sourceFileName: string | null) {
     const nextValidation = validateResult(result);
-    setRows(result.rows);
-    setValidation(nextValidation);
+    setLocalRows(result.rows);
+    setLocalValidation(nextValidation);
+    setHasLocalOverride(true);
     setReadError(null);
-    onDataChange(result.rows, nextValidation);
+    onDataChange(result.rows, nextValidation, sourceFileName);
   }
 
   function handleDownloadTemplate() {
@@ -84,30 +99,35 @@ export function DataImportPanel<T>({
     try {
       const buffer = await file.arrayBuffer();
       setFileName(file.name);
-      applyImport(importFromBuffer(buffer));
+      applyImport(importFromBuffer(buffer), file.name);
     } catch {
       setReadError("File tidak dapat dibaca. Gunakan format .xlsx, .xls, atau .csv.");
-      setRows([]);
-      setValidation(null);
-      onDataChange([], null);
+      setLocalRows([]);
+      setLocalValidation(null);
+      setHasLocalOverride(true);
+      onDataChange([], null, file.name);
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     }
   }
 
   function handleProcessPaste() {
     setFileName(null);
-    applyImport(importFromText(pastedText));
+    applyImport(importFromText(pastedText), "Copy-Paste");
   }
 
-  function handleReset() {
+  function handleClearInput() {
     setPastedText("");
     setFileName(null);
-    setRows([]);
-    setValidation(null);
+    setLocalRows(null);
+    setLocalValidation(null);
+    setHasLocalOverride(false);
     setReadError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
-    onDataChange([], null);
   }
 
   const previewRows = rows.slice(0, 5);
@@ -131,6 +151,7 @@ export function DataImportPanel<T>({
           <div className="inline-flex rounded-lg border border-border bg-muted p-0.5">
             <button
               type="button"
+              disabled={isSaving}
               onClick={() => setMode("file")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 mode === "file"
@@ -143,6 +164,7 @@ export function DataImportPanel<T>({
             </button>
             <button
               type="button"
+              disabled={isSaving}
               onClick={() => setMode("paste")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 mode === "paste"
@@ -157,15 +179,27 @@ export function DataImportPanel<T>({
 
           <div className="flex items-center gap-2">
             {downloadTemplateColumns && (
-              <Button type="button" variant="outline" size="sm" onClick={handleDownloadTemplate}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadTemplate}
+                disabled={isSaving}
+              >
                 <Download className="h-3.5 w-3.5" />
                 Unduh Template
               </Button>
             )}
-            {(validation || pastedText || fileName) && (
-              <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
+            {(hasLocalOverride || pastedText || fileName) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleClearInput}
+                disabled={isSaving}
+              >
                 <Trash2 className="h-3.5 w-3.5" />
-                Reset
+                Bersihkan Input
               </Button>
             )}
           </div>
@@ -185,16 +219,18 @@ export function DataImportPanel<T>({
               type="file"
               accept=".xlsx,.xls,.csv"
               onChange={handleFileChange}
+              disabled={isSaving}
               className="hidden"
             />
             <Button
               type="button"
               variant="outline"
               size="sm"
+              disabled={isSaving}
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5" />
-              Pilih File
+              {isSaving ? "Menyimpan..." : "Pilih File"}
             </Button>
           </div>
         ) : (
@@ -205,16 +241,35 @@ export function DataImportPanel<T>({
               placeholder={pastePlaceholder}
               value={pastedText}
               onChange={(event) => setPastedText(event.target.value)}
+              disabled={isSaving}
               className="font-mono text-xs"
             />
             <Button
               type="button"
               size="sm"
               onClick={handleProcessPaste}
-              disabled={!pastedText.trim()}
+              disabled={isSaving || !pastedText.trim()}
             >
-              Proses Data
+              {isSaving ? "Menyimpan..." : "Proses & Simpan"}
             </Button>
+          </div>
+        )}
+
+        {statusMessage && (
+          <div
+            role="status"
+            className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-foreground"
+          >
+            {statusMessage}
+          </div>
+        )}
+
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+          >
+            {saveError}
           </div>
         )}
 

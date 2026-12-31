@@ -1,0 +1,572 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil non-sensitif akun Pickplan berbasis username internal tanpa menyimpan password atau email pribadi.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Username unik huruf kecil."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Nama tampilan pengguna."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan akun (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan profil terakhir (server timestamp)."
+        }
+      },
+      "required": ["username", "displayName", "createdAt", "updatedAt"]
+    },
+    "WorkspaceState": {
+      "title": "WorkspaceState",
+      "description": "Pointer atomik ruang kerja tim ke batch WMS Inventory aktif.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "activeWmsBatchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID batch WMS Inventory yang sedang aktif."
+        },
+        "wmsRowCount": {
+          "type": "number",
+          "description": "Total baris stok WMS pada batch aktif."
+        },
+        "wmsFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Nama file atau sumber impor WMS terakhir."
+        },
+        "wmsUpdatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pengguna yang mengaktifkan batch WMS."
+        },
+        "wmsUpdatedByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Username pengimpor batch WMS aktif."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu aktivasi batch (server timestamp)."
+        }
+      },
+      "required": [
+        "teamId",
+        "activeWmsBatchId",
+        "wmsRowCount",
+        "wmsFileName",
+        "wmsUpdatedBy",
+        "wmsUpdatedByUsername",
+        "updatedAt"
+      ]
+    },
+    "WmsBatch": {
+      "title": "WmsBatch",
+      "description": "Metadata satu batch impor WMS Inventory.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["uploading", "active", "deleting"],
+          "description": "Status siklus hidup batch WMS."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Jumlah total baris WMS dalam batch."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Jumlah dokumen chunk dalam subkoleksi chunks."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Nama file impor WMS."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pengguna pembuat batch."
+        },
+        "createdByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Username pembuat batch."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu mulai unggah batch (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan status batch (server timestamp)."
+        }
+      },
+      "required": [
+        "teamId",
+        "status",
+        "rowCount",
+        "chunkCount",
+        "fileName",
+        "createdBy",
+        "createdByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WmsBatchChunk": {
+      "title": "WmsBatchChunk",
+      "description": "Potongan baris WMS Inventory (< 1 MiB) di dalam satu batch.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Urutan chunk (mulai dari 0)."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Jumlah baris pada chunk ini (maks. 200)."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Daftar baris WMS terindeks pada chunk ini ({ rowNumber, data: WmsInventoryRow }, tanpa duplikat header raw).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rowNumber": { "type": "number", "description": "Nomor baris asal file impor." },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "locationNo": { "type": "string", "description": "Location No (wajib)." },
+                  "productNo": { "type": "string", "description": "Product No / SKU (wajib)." },
+                  "productName": { "type": "string", "description": "Product Name (wajib)." },
+                  "availableQty": { "type": "number", "description": "Available Qty dalam karton (wajib)." },
+                  "productGrade": { "type": "string", "description": "Product Grade (wajib)." },
+                  "productState": { "type": "string", "description": "Product State (wajib)." },
+                  "remainQty": { "type": "number", "description": "Remain Qty (opsional)." },
+                  "piPlanQty": { "type": "number", "description": "PI Plan Qty (opsional)." },
+                  "pwPlanQty": { "type": "number", "description": "PW Plan Qty (opsional)." },
+                  "invenNo": { "type": "string", "description": "Inven No (opsional)." },
+                  "lotNo": { "type": "string", "description": "Lot No (opsional)." },
+                  "palletNo": { "type": "string", "description": "Pallet No (opsional)." },
+                  "remark": { "type": "string", "description": "Remark (opsional)." },
+                  "zoneNo": { "type": "string", "description": "Zone No (opsional)." },
+                  "productionDate": { "type": "string", "description": "Production Date (opsional)." },
+                  "expiryDate": { "type": "string", "description": "Expiry Date (opsional)." },
+                  "skuUnitQty": { "type": "number", "description": "SKU Unit Qty / UPP (opsional)." }
+                },
+                "required": [
+                  "locationNo",
+                  "productNo",
+                  "productName",
+                  "availableQty",
+                  "productGrade",
+                  "productState"
+                ]
+              }
+            },
+            "required": ["rowNumber", "data"]
+          }
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pembuat chunk."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu unggah chunk (server timestamp)."
+        }
+      },
+      "required": ["teamId", "chunkIndex", "rowCount", "rows", "createdBy", "createdAt"]
+    },
+    "OutboundShipment": {
+      "title": "OutboundShipment",
+      "description": "Satu dokumen Plan Outbound per Contact Order No yang di-upsert setiap impor baru.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "contactOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor Contact Order No / Shipment."
+        },
+        "customerNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Kode customer."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama customer."
+        },
+        "skuCount": {
+          "type": "number",
+          "description": "Jumlah SKU unik pada shipment."
+        },
+        "totalQty": {
+          "type": "number",
+          "description": "Total kuantitas karton pada shipment."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Jumlah baris impor pada shipment ini."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Daftar baris Plan Outbound terindeks untuk shipment ini ({ rowNumber, data: PlanOutboundRow }, maks. 500 baris, tanpa duplikat header raw).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rowNumber": { "type": "number", "description": "Nomor baris asal file impor." },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "contactOrderNo": { "type": "string", "description": "Contact Order No / Shipment (wajib)." },
+                  "customerNo": { "type": "string", "description": "Customer No (wajib)." },
+                  "customerName": { "type": "string", "description": "Customer Name (wajib)." },
+                  "productNo": { "type": "string", "description": "Product No / SKU (wajib)." },
+                  "qty": { "type": "number", "description": "Qty karton yang diminta (wajib)." },
+                  "contactOrderType": { "type": "string", "description": "Contact Order Type (opsional)." },
+                  "etd": { "type": "string", "description": "ETD (opsional)." },
+                  "dueDate": { "type": "string", "description": "Due Date (opsional)." },
+                  "invenOwnership": { "type": "string", "description": "Inven Ownership (opsional)." },
+                  "productGrade": { "type": "string", "description": "Product Grade (opsional)." },
+                  "productState": { "type": "string", "description": "Product State (opsional)." }
+                },
+                "required": ["contactOrderNo", "customerNo", "customerName", "productNo", "qty"]
+              }
+            },
+            "required": ["rowNumber", "data"]
+          }
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pembuat pertama dokumen shipment."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pembaru terakhir dokumen shipment."
+        },
+        "updatedByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Username pembaru terakhir."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "teamId",
+        "contactOrderNo",
+        "customerNo",
+        "customerName",
+        "skuCount",
+        "totalQty",
+        "rowCount",
+        "rows",
+        "createdBy",
+        "updatedBy",
+        "updatedByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyCounter": {
+      "title": "DailyCounter",
+      "description": "Counter atomik nomor urut harian rekomendasi picking tersimpan (DDMMYY).",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$",
+          "description": "Tanggal dalam format DDMMYY."
+        },
+        "lastSequence": {
+          "type": "number",
+          "description": "Nomor urut terakhir yang diberikan pada tanggal tersebut."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan counter (server timestamp)."
+        }
+      },
+      "required": ["teamId", "dateKey", "lastSequence", "updatedAt"]
+    },
+    "PickingReviewSummary": {
+      "title": "PickingReviewSummary",
+      "description": "Ringkasan ringan rekomendasi picking tersimpan untuk tabel daftar Review & PDF.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 260,
+          "description": "Kode unik DDMMYY / Kode Customer / Nama Customer / Urut."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$",
+          "description": "Tanggal kode rekomendasi (DDMMYY)."
+        },
+        "sequenceNo": {
+          "type": "number",
+          "description": "Nomor urut harian rekomendasi."
+        },
+        "snapshotKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Kunci snapshot unik untuk mencegah duplikasi klik simpan."
+        },
+        "customerNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Kode customer."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama customer."
+        },
+        "selectedOrderNos": {
+          "type": "array",
+          "description": "Daftar Contact Order No yang tercakup (maks. 200)."
+        },
+        "shipmentCount": {
+          "type": "number",
+          "description": "Jumlah shipment dalam rekomendasi."
+        },
+        "totalQty": {
+          "type": "number",
+          "description": "Total karton pada draft rekomendasi terkini."
+        },
+        "locationCount": {
+          "type": "number",
+          "description": "Jumlah lokasi unik pada draft terkini."
+        },
+        "mainPairIndex": {
+          "type": "number",
+          "description": "Pair Index utama hasil optimasi (1-9)."
+        },
+        "clusterZones": {
+          "type": "array",
+          "description": "Daftar zona dalam main cluster (maks. 20)."
+        },
+        "isModified": {
+          "type": "boolean",
+          "description": "Menandakan apakah draft berbeda dari rekomendasi awal."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pengguna penyimpan rekomendasi."
+        },
+        "createdByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Username penyimpan rekomendasi."
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu simpan rekomendasi (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan draft terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "teamId",
+        "referenceCode",
+        "dateKey",
+        "sequenceNo",
+        "snapshotKey",
+        "customerNo",
+        "customerName",
+        "selectedOrderNos",
+        "shipmentCount",
+        "totalQty",
+        "locationCount",
+        "mainPairIndex",
+        "clusterZones",
+        "isModified",
+        "createdBy",
+        "createdByUsername",
+        "savedAt",
+        "updatedAt"
+      ]
+    },
+    "PickingReviewPayloadPart": {
+      "title": "PickingReviewPayloadPart",
+      "description": "Potongan payload berat rekomendasi tersimpan (meta rekomendasi, demand, eligibleGroups, atau draftRows).",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "enum": ["pickplan-main"],
+          "description": "Identitas ruang kerja bersama tim."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["meta", "eligible", "draft"],
+          "description": "Jenis potongan payload review."
+        },
+        "partIndex": {
+          "type": "number",
+          "description": "Indeks chunk untuk payload terpecah."
+        },
+        "itemCount": {
+          "type": "number",
+          "description": "Jumlah item dalam potongan ini."
+        },
+        "data": {
+          "type": "object",
+          "description": "Data terstruktur native Firestore sesuai kind: meta-0 ({ demandSnapshot, score, alternatives, recommendationHeader }), meta partIndex>=1 ({ allocations }), eligible ({ groups: EligibleStockGroup[] }), draft ({ rows: ReviewAllocationRow[] })."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pembuat potongan payload."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": ["teamId", "kind", "partIndex", "itemCount", "data", "createdBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna terdaftar (akses terbatas ke pemilik akun)."
+    },
+    "/workspaceState/{stateId}": {
+      "schema": { "$ref": "#/entities/WorkspaceState" },
+      "description": "Pointer dokumen tunggal (stateId = active) menuju batch WMS aktif."
+    },
+    "/wmsBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/WmsBatch" },
+      "description": "Metadata setiap batch impor WMS Inventory."
+    },
+    "/wmsBatches/{batchId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/WmsBatchChunk" },
+      "description": "Potongan baris WMS Inventory (< 1 MiB) milik batch induk."
+    },
+    "/outboundShipments/{shipmentId}": {
+      "schema": { "$ref": "#/entities/OutboundShipment" },
+      "description": "Data Plan Outbound yang di-upsert per Contact Order No."
+    },
+    "/counters/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyCounter" },
+      "description": "Counter nomor urut harian rekomendasi picking (DDMMYY)."
+    },
+    "/pickingReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PickingReviewSummary" },
+      "description": "Metadata ringkas rekomendasi picking tersimpan untuk daftar Review & PDF."
+    },
+    "/pickingReviews/{reviewId}/payload/{partId}": {
+      "schema": { "$ref": "#/entities/PickingReviewPayloadPart" },
+      "description": "Snapshot penuh stok/demand, rekomendasi awal, dan draft baris review ter-chunk."
+    }
+  }
+}

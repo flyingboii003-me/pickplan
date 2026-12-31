@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Loader2,
   Pencil,
   Plus,
   Printer,
@@ -61,11 +62,25 @@ type EditorState =
     }
   | null;
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error) || !error.message) return fallback;
+  if (error.message.startsWith('{"error":')) {
+    try {
+      const parsed = JSON.parse(error.message) as { error?: string };
+      return parsed.error || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return error.message;
+}
+
 export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const {
     wmsRows,
     savedReviews,
     hasHydratedReviews,
+    ensureReviewLoaded,
     updateReviewDraftRows,
     resetReviewDraft,
     nextReviewRowId,
@@ -76,11 +91,48 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const [activePrintScope, setActivePrintScope] =
     useState<PrintLevelScope>("level-1");
   const [printedAt, setPrintedAt] = useState(() => formatDateTime(new Date()));
+  const [settledReviewId, setSettledReviewId] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [saveDraftError, setSaveDraftError] = useState<string | null>(null);
 
   const record = useMemo(
     () => savedReviews.find((item) => item.id === reviewId) ?? null,
     [savedReviews, reviewId],
   );
+
+  const isLoadingDetail =
+    hasHydratedReviews && !record && settledReviewId !== reviewId;
+
+  useEffect(() => {
+    if (!hasHydratedReviews || record) return;
+    let cancelled = false;
+    void ensureReviewLoaded(reviewId)
+      .then(() => {
+        if (!cancelled) {
+          setDetailError(null);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setDetailError(
+            getErrorMessage(
+              error,
+              "Gagal memuat detail rekomendasi picking dari Firebase Firestore.",
+            ),
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSettledReviewId(reviewId);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasHydratedReviews, record, ensureReviewLoaded, reviewId]);
 
   const savedReviewSnapshot = record?.snapshot ?? null;
   const reviewDraftRows = useMemo(() => record?.draftRows ?? [], [record]);
@@ -182,10 +234,11 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
       }));
   }
 
-  if (!hasHydratedReviews) {
+  if (!hasHydratedReviews || isLoadingDetail) {
     return (
       <Card>
-        <CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <CardContent className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
           Memuat data review picking...
         </CardContent>
       </Card>
@@ -198,8 +251,8 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
         <CardHeader>
           <CardTitle>Data Review Tidak Ditemukan</CardTitle>
           <CardDescription>
-            Rekomendasi picking yang dipilih sudah dihapus atau belum tersedia di
-            browser ini.
+            {detailError ||
+              "Rekomendasi picking yang dipilih sudah dihapus atau tidak ditemukan di Firebase Firestore."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -216,6 +269,23 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
 
   const canPrint = !summary.hasErrors && reviewDraftRows.length > 0;
 
+  async function persistDraftChange(action: () => Promise<void>) {
+    setSaveDraftError(null);
+    setIsSavingDraft(true);
+    try {
+      await action();
+    } catch (error) {
+      setSaveDraftError(
+        getErrorMessage(
+          error,
+          "Gagal menyimpan perubahan review ke Firebase Firestore.",
+        ),
+      );
+    } finally {
+      setIsSavingDraft(false);
+    }
+  }
+
   function handleConfirmEdit(payload: {
     contactOrderNo: string;
     productNo: string;
@@ -225,18 +295,21 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
     if (!editor) return null;
 
     if (editor.mode === "edit") {
-      updateReviewDraftRows(reviewId, (prev) => {
-        const moved =
-          editor.row.locationNo !== payload.locationNo
+      const targetRowId = editor.row.rowId;
+      const shouldMove = editor.row.locationNo !== payload.locationNo;
+      void persistDraftChange(() =>
+        updateReviewDraftRows(reviewId, (prev) => {
+          const moved = shouldMove
             ? changeReviewRowLocation(
                 prev,
-                editor.row.rowId,
+                targetRowId,
                 payload.locationNo,
                 stockPool,
               )
             : prev;
-        return updateReviewRowQty(moved, editor.row.rowId, payload.qty);
-      });
+          return updateReviewRowQty(moved, targetRowId, payload.qty);
+        }),
+      );
       return null;
     }
 
@@ -254,16 +327,18 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
     );
 
     if (result.error) return result.error;
-    updateReviewDraftRows(reviewId, result.rows);
+    void persistDraftChange(() => updateReviewDraftRows(reviewId, result.rows));
     return null;
   }
 
   function handleRemoveRow(rowId: string) {
-    updateReviewDraftRows(reviewId, (prev) => removeReviewRow(prev, rowId));
+    void persistDraftChange(() =>
+      updateReviewDraftRows(reviewId, (prev) => removeReviewRow(prev, rowId)),
+    );
   }
 
   function handleReset() {
-    resetReviewDraft(reviewId);
+    void persistDraftChange(() => resetReviewDraft(reviewId));
   }
 
   function handlePrint(scope: PrintLevelScope) {
@@ -293,9 +368,16 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
               Kembali ke Daftar Review
             </Button>
           </Link>
-          <span className="text-xs text-muted-foreground">
-            Disimpan {formatDateTime(savedReviewSnapshot.savedAt)}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            {record?.referenceCode && (
+              <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 font-mono font-semibold text-foreground">
+                {record.referenceCode}
+              </span>
+            )}
+            <span>
+              Disimpan {formatDateTime(savedReviewSnapshot.savedAt)}
+            </span>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-4">
@@ -433,6 +515,25 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
+            {saveDraftError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive"
+              >
+                {saveDraftError}
+              </div>
+            )}
+
+            {isSavingDraft && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3.5 py-2 text-xs text-muted-foreground"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Menyimpan perubahan ke Firebase...
+              </div>
+            )}
+
             {summary.hasErrors && (
               <div
                 role="alert"
@@ -655,6 +756,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
 
       <PickingListPrint
         scope={combinePdfLevels ? "combined" : activePrintScope}
+        referenceCode={record?.referenceCode}
         customerNo={savedReviewSnapshot.customerNo}
         customerName={savedReviewSnapshot.customerName}
         selectedOrderNos={savedReviewSnapshot.selectedOrderNos}

@@ -1,13 +1,39 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useAuth } from "@/components/auth/auth-provider";
 import type { IndexedImportRow } from "@/modules/import";
 import { buildEligibleStockGroups, type StockProcessingResult } from "@/modules/inventory";
 import {
+  createSavedReview,
+  deleteOutboundShipment,
+  deleteSavedReviewRemote,
+  loadActiveWmsDataset,
+  loadOutboundDataset,
+  loadSavedReviewDetail,
+  loadSavedReviewSummaries,
+  replaceWmsDatasetAtomically,
+  saveReviewDraftRows,
+  upsertOutboundShipments,
+  type OutboundUpsertSummary,
+  type PersistenceActor,
+  type SavedReviewSummary,
+  type WmsWorkspaceMeta,
+} from "@/modules/persistence";
+import {
+  clearPersistedReviewState,
   createReviewDraftRows,
   getNextReviewRowCounter,
+  isReviewDraftModified,
   readPersistedReviews,
-  writePersistedReviews,
   type ReviewAllocationRow,
   type SavedReviewRecord,
   type SavedReviewSnapshot,
@@ -21,13 +47,21 @@ import {
 } from "@/modules/shipment";
 import {
   validateOutboundAgainstWms,
+  validateOutboundImport,
+  validateWmsImport,
   type CrossValidationResult,
   type DatasetValidationResult,
 } from "@/modules/validation";
-import type { PlanOutboundRow, ShipmentMode, ShipmentSummary, WmsInventoryRow } from "@/types";
+import type {
+  PlanOutboundRow,
+  ShipmentMode,
+  ShipmentSummary,
+  WmsInventoryRow,
+} from "@/types";
 
 interface PickplanContextValue {
   wmsRows: IndexedImportRow<WmsInventoryRow>[];
+  wmsMeta: WmsWorkspaceMeta | null;
   stockSearchQuery: string;
   setStockSearchQuery: (query: string) => void;
   wmsValidation: DatasetValidationResult | null;
@@ -41,8 +75,12 @@ interface PickplanContextValue {
   selectedShipments: ShipmentSummary[];
   selectionValidation: ShipmentSelectionValidation;
   aggregatedDemand: AggregatedSkuDemand[];
+  savedReviewSummaries: SavedReviewSummary[];
   savedReviews: SavedReviewRecord[];
+  hasHydratedWorkspace: boolean;
   hasHydratedReviews: boolean;
+  workspaceError: string | null;
+  legacyLocalReviewsCount: number;
   setWmsData: (
     rows: IndexedImportRow<WmsInventoryRow>[],
     validation: DatasetValidationResult | null,
@@ -51,27 +89,78 @@ interface PickplanContextValue {
     rows: IndexedImportRow<PlanOutboundRow>[],
     validation: DatasetValidationResult | null,
   ) => void;
+  commitWmsImport: (
+    rows: IndexedImportRow<WmsInventoryRow>[],
+    validation: DatasetValidationResult,
+    fileName: string | null,
+    onProgress?: (message: string) => void,
+  ) => Promise<WmsWorkspaceMeta>;
+  commitOutboundImport: (
+    rows: IndexedImportRow<PlanOutboundRow>[],
+    validation: DatasetValidationResult,
+  ) => Promise<OutboundUpsertSummary>;
+  removeOutboundShipment: (contactOrderNo: string) => Promise<void>;
   setShipmentMode: (mode: ShipmentMode) => void;
   toggleOrderNo: (contactOrderNo: string) => void;
   clearSelectedShipments: () => void;
   saveRecommendationForReview: (
     snapshot: Omit<SavedReviewSnapshot, "savedAt">,
-  ) => SavedReviewRecord;
+  ) => Promise<SavedReviewSummary>;
+  ensureReviewLoaded: (reviewId: string) => Promise<SavedReviewRecord | null>;
   updateReviewDraftRows: (
     reviewId: string,
     updater:
       | ReviewAllocationRow[]
       | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
-  ) => void;
-  resetReviewDraft: (reviewId: string) => void;
-  deleteSavedReview: (reviewId: string) => void;
+  ) => Promise<void>;
+  resetReviewDraft: (reviewId: string) => Promise<void>;
+  deleteSavedReview: (reviewId: string) => Promise<void>;
+  migrateLegacyLocalReviews: () => Promise<number>;
+  refreshWorkspace: () => Promise<void>;
   nextReviewRowId: (reviewId: string) => string;
 }
 
 const PickplanContext = createContext<PickplanContextValue | null>(null);
 
+function extractReadableError(error: unknown, fallback: string): string {
+  if (!(error instanceof Error) || !error.message) return fallback;
+  if (error.message.startsWith('{"error":')) {
+    try {
+      const parsed = JSON.parse(error.message) as { error?: string };
+      return parsed.error || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return error.message;
+}
+
+function buildWmsValidationFromRows(
+  rows: IndexedImportRow<WmsInventoryRow>[],
+): DatasetValidationResult | null {
+  if (rows.length === 0) return null;
+  return validateWmsImport({
+    headers: [],
+    missingColumns: [],
+    rows,
+  });
+}
+
+function buildOutboundValidationFromRows(
+  rows: IndexedImportRow<PlanOutboundRow>[],
+): DatasetValidationResult | null {
+  if (rows.length === 0) return null;
+  return validateOutboundImport({
+    headers: [],
+    missingColumns: [],
+    rows,
+  });
+}
+
 export function PickplanProvider({ children }: { children: React.ReactNode }) {
+  const { user, profile, authReady } = useAuth();
   const [wmsRows, setWmsRows] = useState<IndexedImportRow<WmsInventoryRow>[]>([]);
+  const [wmsMeta, setWmsMeta] = useState<WmsWorkspaceMeta | null>(null);
   const [stockSearchQuery, setStockSearchQuery] = useState("");
   const [wmsValidation, setWmsValidation] = useState<DatasetValidationResult | null>(null);
   const [outboundRows, setOutboundRows] = useState<IndexedImportRow<PlanOutboundRow>[]>([]);
@@ -79,40 +168,99 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     useState<DatasetValidationResult | null>(null);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
   const [selectedOrderNos, setSelectedOrderNos] = useState<string[]>([]);
+  const [savedReviewSummaries, setSavedReviewSummaries] = useState<SavedReviewSummary[]>([]);
   const [savedReviews, setSavedReviews] = useState<SavedReviewRecord[]>([]);
+  const [hasHydratedWorkspace, setHasHydratedWorkspace] = useState(false);
   const [hasHydratedReviews, setHasHydratedReviews] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [legacyLocalReviewsCount, setLegacyLocalReviewsCount] = useState(0);
 
   const rowCountersRef = useRef(new Map<string, number>());
-  const reviewCounterRef = useRef(0);
-  const hasHydratedRef = useRef(false);
+
+  const actor: PersistenceActor | null = useMemo(() => {
+    if (!user || !profile) return null;
+    return { uid: user.uid, username: profile.username };
+  }, [user, profile]);
+
+  const hydrateFromFirestore = useCallback(async () => {
+    if (!user) return;
+    setWorkspaceError(null);
+
+    try {
+      const [wmsData, loadedOutboundRows, loadedSummaries] = await Promise.all([
+        loadActiveWmsDataset(),
+        loadOutboundDataset(),
+        loadSavedReviewSummaries(),
+      ]);
+
+      setWmsRows(wmsData.rows);
+      setWmsMeta(wmsData.meta);
+      setWmsValidation(buildWmsValidationFromRows(wmsData.rows));
+
+      setOutboundRows(loadedOutboundRows);
+      setOutboundValidation(buildOutboundValidationFromRows(loadedOutboundRows));
+
+      setSavedReviewSummaries(loadedSummaries);
+      setLegacyLocalReviewsCount(readPersistedReviews().length);
+    } catch (error) {
+      setWorkspaceError(
+        extractReadableError(
+          error,
+          "Gagal memuat data ruang kerja dari Firebase Firestore.",
+        ),
+      );
+    } finally {
+      setHasHydratedWorkspace(true);
+      setHasHydratedReviews(true);
+    }
+  }, [user]);
 
   useEffect(() => {
-    let active = true;
-    const persisted = readPersistedReviews();
-    hasHydratedRef.current = true;
+    if (!authReady || !user) return;
+    let cancelled = false;
 
-    for (const record of persisted) {
-      rowCountersRef.current.set(
-        record.id,
-        getNextReviewRowCounter(record.draftRows),
-      );
-    }
-
-    Promise.resolve().then(() => {
-      if (!active) return;
-      setSavedReviews(persisted);
-      setHasHydratedReviews(true);
-    });
+    void Promise.all([
+      loadActiveWmsDataset(),
+      loadOutboundDataset(),
+      loadSavedReviewSummaries(),
+    ])
+      .then(([wmsData, loadedOutboundRows, loadedSummaries]) => {
+        if (cancelled) return;
+        setWorkspaceError(null);
+        setWmsRows(wmsData.rows);
+        setWmsMeta(wmsData.meta);
+        setWmsValidation(buildWmsValidationFromRows(wmsData.rows));
+        setOutboundRows(loadedOutboundRows);
+        setOutboundValidation(buildOutboundValidationFromRows(loadedOutboundRows));
+        setSavedReviewSummaries(loadedSummaries);
+        setLegacyLocalReviewsCount(readPersistedReviews().length);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setWorkspaceError(
+          extractReadableError(
+            error,
+            "Gagal memuat data ruang kerja dari Firebase Firestore.",
+          ),
+        );
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setHasHydratedWorkspace(true);
+        setHasHydratedReviews(true);
+      });
 
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, []);
+  }, [authReady, user]);
 
-  useEffect(() => {
-    if (!hasHydratedRef.current) return;
-    writePersistedReviews(savedReviews);
-  }, [savedReviews]);
+  function requireActor(): PersistenceActor {
+    if (!actor) {
+      throw new Error("Sesi login tidak ditemukan. Silakan masuk kembali.");
+    }
+    return actor;
+  }
 
   function setWmsData(
     rows: IndexedImportRow<WmsInventoryRow>[],
@@ -129,6 +277,56 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     setOutboundRows(rows);
     setOutboundValidation(validation);
     setSelectedOrderNos([]);
+  }
+
+  async function commitWmsImport(
+    rows: IndexedImportRow<WmsInventoryRow>[],
+    validation: DatasetValidationResult,
+    fileName: string | null,
+    onProgress?: (message: string) => void,
+  ): Promise<WmsWorkspaceMeta> {
+    if (!validation.isValidStructure || validation.hasErrors || rows.length === 0) {
+      throw new Error(
+        "Data WMS Inventory masih memiliki error validasi sehingga stok aktif tidak diganti.",
+      );
+    }
+    const nextMeta = await replaceWmsDatasetAtomically(
+      rows,
+      fileName,
+      requireActor(),
+      onProgress,
+    );
+    setWmsRows(rows);
+    setWmsMeta(nextMeta);
+    setWmsValidation(validation);
+    setWorkspaceError(null);
+    return nextMeta;
+  }
+
+  async function commitOutboundImport(
+    rows: IndexedImportRow<PlanOutboundRow>[],
+    validation: DatasetValidationResult,
+  ): Promise<OutboundUpsertSummary> {
+    if (!validation.isValidStructure || validation.hasErrors || rows.length === 0) {
+      throw new Error(
+        "Data Plan Outbound masih memiliki error validasi sehingga tidak disimpan.",
+      );
+    }
+    const summary = await upsertOutboundShipments(rows, requireActor());
+    const mergedRows = await loadOutboundDataset();
+    setOutboundRows(mergedRows);
+    setOutboundValidation(buildOutboundValidationFromRows(mergedRows));
+    setSelectedOrderNos([]);
+    setWorkspaceError(null);
+    return summary;
+  }
+
+  async function removeOutboundShipment(contactOrderNo: string): Promise<void> {
+    await deleteOutboundShipment(contactOrderNo);
+    const mergedRows = await loadOutboundDataset();
+    setOutboundRows(mergedRows);
+    setOutboundValidation(buildOutboundValidationFromRows(mergedRows));
+    setSelectedOrderNos((prev) => prev.filter((item) => item !== contactOrderNo));
   }
 
   function setShipmentMode(mode: ShipmentMode) {
@@ -157,90 +355,172 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     setSelectedOrderNos([]);
   }
 
-  function saveRecommendationForReview(
+  async function saveRecommendationForReview(
     snapshotInput: Omit<SavedReviewSnapshot, "savedAt">,
-  ): SavedReviewRecord {
-    const existing = savedReviews.find(
-      (record) => record.snapshot.key === snapshotInput.key,
+  ): Promise<SavedReviewSummary> {
+    const existing = savedReviewSummaries.find(
+      (summary) => summary.snapshotKey === snapshotInput.key,
     );
     if (existing) return existing;
 
-    const nowIso = new Date().toISOString();
-    reviewCounterRef.current += 1;
-    const id = `rev-${Date.now().toString(36)}-${reviewCounterRef.current}`;
-
-    const clonedSnapshot: SavedReviewSnapshot = {
-      ...snapshotInput,
-      savedAt: nowIso,
-      selectedOrderNos: [...snapshotInput.selectedOrderNos],
-      demandSnapshot: snapshotInput.demandSnapshot.map((item) => ({
-        ...item,
-        byShipment: item.byShipment.map((part) => ({ ...part })),
-      })),
-      eligibleGroupsSnapshot: snapshotInput.eligibleGroupsSnapshot.map((group) => ({
-        ...group,
-        sources: group.sources.map((source) => ({ ...source })),
-      })),
-    };
-
-    const initialRows = createReviewDraftRows(
-      clonedSnapshot.recommendation.recommendation.allocations,
+    const { summary, record } = await createSavedReview(
+      snapshotInput,
+      requireActor(),
     );
-    rowCountersRef.current.set(id, initialRows.length);
-
-    const record: SavedReviewRecord = {
-      id,
-      snapshot: clonedSnapshot,
-      draftRows: initialRows,
-      updatedAt: nowIso,
-    };
-
-    setSavedReviews((prev) => [record, ...prev]);
-    return record;
+    rowCountersRef.current.set(record.id, record.draftRows.length);
+    setSavedReviewSummaries((prev) => [summary, ...prev]);
+    setSavedReviews((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+    return summary;
   }
 
-  function updateReviewDraftRows(
+  const ensureReviewLoaded = useCallback(
+    async (reviewId: string): Promise<SavedReviewRecord | null> => {
+      const cached = savedReviews.find((item) => item.id === reviewId);
+      if (cached) return cached;
+
+      const loaded = await loadSavedReviewDetail(reviewId);
+      if (!loaded) return null;
+
+      rowCountersRef.current.set(
+        loaded.id,
+        getNextReviewRowCounter(loaded.draftRows),
+      );
+      setSavedReviews((prev) => [
+        loaded,
+        ...prev.filter((item) => item.id !== loaded.id),
+      ]);
+      return loaded;
+    },
+    [savedReviews],
+  );
+
+  async function updateReviewDraftRows(
     reviewId: string,
     updater:
       | ReviewAllocationRow[]
       | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
-  ) {
-    const updatedAt = new Date().toISOString();
+  ): Promise<void> {
+    const target = savedReviews.find((record) => record.id === reviewId);
+    if (!target) return;
+
+    const nextRows =
+      typeof updater === "function" ? updater(target.draftRows) : updater;
+    const isModified = isReviewDraftModified(
+      nextRows,
+      target.snapshot.recommendation.recommendation.allocations,
+    );
+
+    const saved = await saveReviewDraftRows(
+      reviewId,
+      nextRows,
+      isModified,
+      requireActor(),
+    );
+
     setSavedReviews((prev) =>
-      prev.map((record) => {
-        if (record.id !== reviewId) return record;
-        const nextRows =
-          typeof updater === "function" ? updater(record.draftRows) : updater;
-        return {
-          ...record,
-          draftRows: nextRows,
-          updatedAt,
-        };
-      }),
+      prev.map((record) =>
+        record.id === reviewId
+          ? { ...record, draftRows: nextRows, updatedAt: saved.updatedAt }
+          : record,
+      ),
+    );
+    setSavedReviewSummaries((prev) =>
+      prev.map((summary) =>
+        summary.id === reviewId
+          ? {
+              ...summary,
+              totalQty: saved.totalQty,
+              locationCount: saved.locationCount,
+              isModified,
+              updatedAt: saved.updatedAt,
+            }
+          : summary,
+      ),
     );
   }
 
-  function resetReviewDraft(reviewId: string) {
-    const updatedAt = new Date().toISOString();
+  async function resetReviewDraft(reviewId: string): Promise<void> {
+    const target = savedReviews.find((record) => record.id === reviewId);
+    if (!target) return;
+
+    const initialRows = createReviewDraftRows(
+      target.snapshot.recommendation.recommendation.allocations,
+    );
+    const saved = await saveReviewDraftRows(
+      reviewId,
+      initialRows,
+      false,
+      requireActor(),
+    );
+    rowCountersRef.current.set(reviewId, initialRows.length);
+
     setSavedReviews((prev) =>
-      prev.map((record) => {
-        if (record.id !== reviewId) return record;
-        const initialRows = createReviewDraftRows(
-          record.snapshot.recommendation.recommendation.allocations,
-        );
-        rowCountersRef.current.set(reviewId, initialRows.length);
-        return {
-          ...record,
-          draftRows: initialRows,
-          updatedAt,
-        };
-      }),
+      prev.map((record) =>
+        record.id === reviewId
+          ? { ...record, draftRows: initialRows, updatedAt: saved.updatedAt }
+          : record,
+      ),
+    );
+    setSavedReviewSummaries((prev) =>
+      prev.map((summary) =>
+        summary.id === reviewId
+          ? {
+              ...summary,
+              totalQty: saved.totalQty,
+              locationCount: saved.locationCount,
+              isModified: false,
+              updatedAt: saved.updatedAt,
+            }
+          : summary,
+      ),
     );
   }
 
-  function deleteSavedReview(reviewId: string) {
+  async function deleteSavedReview(reviewId: string): Promise<void> {
+    await deleteSavedReviewRemote(reviewId);
     rowCountersRef.current.delete(reviewId);
     setSavedReviews((prev) => prev.filter((record) => record.id !== reviewId));
+    setSavedReviewSummaries((prev) => prev.filter((summary) => summary.id !== reviewId));
+  }
+
+  async function migrateLegacyLocalReviews(): Promise<number> {
+    const legacyRecords = readPersistedReviews();
+    if (legacyRecords.length === 0) {
+      setLegacyLocalReviewsCount(0);
+      return 0;
+    }
+
+    const currentActor = requireActor();
+    let migrated = 0;
+    const newSummaries: SavedReviewSummary[] = [];
+    const newDetails: SavedReviewRecord[] = [];
+
+    for (const legacy of legacyRecords) {
+      const parsedDate = new Date(legacy.snapshot.savedAt);
+      const { summary, record } = await createSavedReview(
+        {
+          key: legacy.snapshot.key,
+          customerNo: legacy.snapshot.customerNo,
+          customerName: legacy.snapshot.customerName,
+          selectedOrderNos: legacy.snapshot.selectedOrderNos,
+          demandSnapshot: legacy.snapshot.demandSnapshot,
+          eligibleGroupsSnapshot: legacy.snapshot.eligibleGroupsSnapshot,
+          recommendation: legacy.snapshot.recommendation,
+        },
+        currentActor,
+        legacy.draftRows,
+        Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+      );
+      newSummaries.push(summary);
+      newDetails.push(record);
+      migrated += 1;
+    }
+
+    clearPersistedReviewState();
+    setLegacyLocalReviewsCount(0);
+    setSavedReviewSummaries((prev) => [...newSummaries, ...prev]);
+    setSavedReviews((prev) => [...newDetails, ...prev]);
+    return migrated;
   }
 
   function nextReviewRowId(reviewId: string): string {
@@ -300,6 +580,7 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     <PickplanContext.Provider
       value={{
         wmsRows,
+        wmsMeta,
         stockSearchQuery,
         setStockSearchQuery,
         wmsValidation,
@@ -313,17 +594,27 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         selectedShipments,
         selectionValidation,
         aggregatedDemand,
+        savedReviewSummaries,
         savedReviews,
+        hasHydratedWorkspace,
         hasHydratedReviews,
+        workspaceError,
+        legacyLocalReviewsCount,
         setWmsData,
         setOutboundData,
+        commitWmsImport,
+        commitOutboundImport,
+        removeOutboundShipment,
         setShipmentMode,
         toggleOrderNo,
         clearSelectedShipments,
         saveRecommendationForReview,
+        ensureReviewLoaded,
         updateReviewDraftRows,
         resetReviewDraft,
         deleteSavedReview,
+        migrateLegacyLocalReviews,
+        refreshWorkspace: hydrateFromFirestore,
         nextReviewRowId,
       }}
     >

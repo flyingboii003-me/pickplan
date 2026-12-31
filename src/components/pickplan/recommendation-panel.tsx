@@ -13,9 +13,9 @@ import {
   InfoTooltip,
 } from "@/components/ui";
 import { formatNumber } from "@/lib/format";
+import type { SavedReviewSummary } from "@/modules/persistence";
 import type {
   GlobalExactPickingResult,
-  SavedReviewRecord,
   ShipmentAllocationGroup,
 } from "@/modules/picking";
 
@@ -23,7 +23,9 @@ interface RecommendationPanelProps {
   recommendation: GlobalExactPickingResult;
   allocationGroupsByShipment: readonly ShipmentAllocationGroup[];
   isSaved: boolean;
-  savedRecord: SavedReviewRecord | null;
+  isSaving?: boolean;
+  saveError?: string | null;
+  savedRecord: SavedReviewSummary | null;
   getProductName: (productNo: string) => string;
   onSaveForReview: () => void;
 }
@@ -32,6 +34,8 @@ export function RecommendationPanel({
   recommendation,
   allocationGroupsByShipment,
   isSaved,
+  isSaving = false,
+  saveError = null,
   savedRecord,
   getProductName,
   onSaveForReview,
@@ -59,7 +63,7 @@ export function RecommendationPanel({
             </Badge>
             {isSaved && savedRecord ? (
               <>
-                <Badge variant="success">Tersimpan untuk review</Badge>
+                <Badge variant="success">Tersimpan</Badge>
                 <Link href={`/review/${savedRecord.id}`}>
                   <Button type="button" size="sm" variant="outline">
                     Buka Review &amp; PDF
@@ -72,15 +76,29 @@ export function RecommendationPanel({
                 type="button"
                 size="sm"
                 onClick={onSaveForReview}
-                disabled={plan.allocations.length === 0}
+                disabled={isSaving || plan.allocations.length === 0}
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
-                Simpan untuk Review
+                {isSaving ? "Menyimpan..." : "Simpan untuk Review"}
               </Button>
             )}
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {isSaved && savedRecord?.referenceCode && (
+            <div className="rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs text-foreground">
+              Kode rekomendasi tersimpan:{" "}
+              <span className="font-mono font-semibold">{savedRecord.referenceCode}</span>
+            </div>
+          )}
+          {saveError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs font-medium text-destructive"
+            >
+              {saveError}
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border px-3.5 py-2.5">
               <p className="text-xs font-medium text-muted-foreground">

@@ -33,7 +33,7 @@ export function ShipmentSelector() {
     selectedShipments,
     selectionValidation,
     aggregatedDemand,
-    savedReviews,
+    savedReviewSummaries,
     setShipmentMode,
     toggleOrderNo,
     clearSelectedShipments,
@@ -61,6 +61,8 @@ export function ShipmentSelector() {
   const [isGeneratingRecommendation, setIsGeneratingRecommendation] = useState(false);
   const [recommendationProgress, setRecommendationProgress] = useState<string | null>(null);
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
+  const [isSavingRecommendation, setIsSavingRecommendation] = useState(false);
+  const [saveRecommendationError, setSaveRecommendationError] = useState<string | null>(null);
   const solverWorkerRef = useRef<Worker | null>(null);
   const generationCounterRef = useRef(0);
 
@@ -86,25 +88,44 @@ export function ShipmentSelector() {
       return null;
     }
     return (
-      savedReviews.find(
-        (record) => record.snapshot.key === generatedRecommendation.token,
+      savedReviewSummaries.find(
+        (summary) => summary.snapshotKey === generatedRecommendation.token,
       ) ?? null
     );
-  }, [generatedRecommendation, recommendationKey, savedReviews]);
+  }, [generatedRecommendation, recommendationKey, savedReviewSummaries]);
 
   const isCurrentRecommendationSaved = Boolean(savedRecordForCurrent);
 
-  function handleSaveForReview() {
-    if (!recommendation || !generatedRecommendation || !stockResult) return;
-    saveRecommendationForReview({
-      key: generatedRecommendation.token,
-      customerNo: selectionValidation.customerNo ?? "",
-      customerName: selectionValidation.customerName ?? "",
-      selectedOrderNos: [...selectedOrderNos],
-      demandSnapshot: aggregatedDemand,
-      eligibleGroupsSnapshot: stockResult.eligibleGroups,
-      recommendation,
-    });
+  async function handleSaveForReview() {
+    if (
+      !recommendation ||
+      !generatedRecommendation ||
+      !stockResult ||
+      isSavingRecommendation
+    ) {
+      return;
+    }
+    setSaveRecommendationError(null);
+    setIsSavingRecommendation(true);
+    try {
+      await saveRecommendationForReview({
+        key: generatedRecommendation.token,
+        customerNo: selectionValidation.customerNo ?? "",
+        customerName: selectionValidation.customerName ?? "",
+        selectedOrderNos: [...selectedOrderNos],
+        demandSnapshot: aggregatedDemand,
+        eligibleGroupsSnapshot: stockResult.eligibleGroups,
+        recommendation,
+      });
+    } catch (error) {
+      setSaveRecommendationError(
+        error instanceof Error
+          ? error.message
+          : "Gagal menyimpan rekomendasi picking ke Firebase.",
+      );
+    } finally {
+      setIsSavingRecommendation(false);
+    }
   }
 
   const allocationGroupsByShipment = useMemo(() => {
@@ -472,9 +493,13 @@ export function ShipmentSelector() {
           recommendation={recommendation}
           allocationGroupsByShipment={allocationGroupsByShipment}
           isSaved={isCurrentRecommendationSaved}
+          isSaving={isSavingRecommendation}
+          saveError={saveRecommendationError}
           savedRecord={savedRecordForCurrent}
           getProductName={getProductName}
-          onSaveForReview={handleSaveForReview}
+          onSaveForReview={() => {
+            void handleSaveForReview();
+          }}
         />
       )}
     </div>

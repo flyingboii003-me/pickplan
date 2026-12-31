@@ -1,0 +1,476 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Global Primitives =====
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string &&
+        dateKey.size() == 6 &&
+        dateKey.matches('^[0-9]{6}$');
+    }
+
+    function isValidUsername(name) {
+      return name is string &&
+        name.size() >= 3 &&
+        name.size() <= 32 &&
+        name.matches('^[a-z0-9._-]+$');
+    }
+
+    // Synthetic internal email accounts (<username>@pickplan.local) authenticate via
+    // Firebase Auth Email/Password provider, so email_verified is intentionally not required.
+    function isPasswordSignedIn() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function isTeamId(val) {
+      return val is string && val == 'pickplan-main';
+    }
+
+    function isValidUserRef(uid) {
+      return uid is string &&
+        uid.size() >= 1 &&
+        uid.size() <= 128 &&
+        uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidListPreview(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || arr[0] is map || arr[0] is string);
+    }
+
+    function isValidStringArray(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 120));
+    }
+
+    // ===== Validation Blueprints =====
+    function isValidUserProfile(data) {
+      return isValidUsername(data.username) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 60 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceState(data) {
+      return isTeamId(data.teamId) &&
+        isValidId(data.activeWmsBatchId) &&
+        data.wmsRowCount is int &&
+        data.wmsRowCount >= 0 &&
+        data.wmsRowCount <= 50000 &&
+        data.wmsFileName is string &&
+        data.wmsFileName.size() >= 1 &&
+        data.wmsFileName.size() <= 200 &&
+        isValidUserRef(data.wmsUpdatedBy) &&
+        isValidUsername(data.wmsUpdatedByUsername) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWmsBatch(data) {
+      return isTeamId(data.teamId) &&
+        data.status in ['uploading', 'active', 'deleting'] &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 50000 &&
+        data.chunkCount is int &&
+        data.chunkCount >= 0 &&
+        data.chunkCount <= 500 &&
+        data.fileName is string &&
+        data.fileName.size() >= 1 &&
+        data.fileName.size() <= 200 &&
+        isValidUserRef(data.createdBy) &&
+        isValidUsername(data.createdByUsername) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWmsBatchChunk(data) {
+      return isTeamId(data.teamId) &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 500 &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 200 &&
+        data.rows is list &&
+        data.rows.size() == data.rowCount &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        isValidUserRef(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOutboundShipment(data) {
+      return isTeamId(data.teamId) &&
+        data.contactOrderNo is string &&
+        data.contactOrderNo.size() >= 1 &&
+        data.contactOrderNo.size() <= 80 &&
+        data.customerNo is string &&
+        data.customerNo.size() >= 1 &&
+        data.customerNo.size() <= 64 &&
+        data.customerName is string &&
+        data.customerName.size() >= 1 &&
+        data.customerName.size() <= 160 &&
+        data.skuCount is int &&
+        data.skuCount >= 0 &&
+        data.skuCount <= 500 &&
+        data.totalQty is number &&
+        data.totalQty >= 0 &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 500 &&
+        isValidListPreview(data.rows, 500) &&
+        data.rows.size() == data.rowCount &&
+        isValidUserRef(data.createdBy) &&
+        isValidUserRef(data.updatedBy) &&
+        isValidUsername(data.updatedByUsername) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyCounter(data, dateKey) {
+      return isTeamId(data.teamId) &&
+        data.dateKey == dateKey &&
+        data.lastSequence is int &&
+        data.lastSequence >= 1 &&
+        data.lastSequence <= 999999 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPickingReviewSummary(data) {
+      return isTeamId(data.teamId) &&
+        data.referenceCode is string &&
+        data.referenceCode.size() >= 10 &&
+        data.referenceCode.size() <= 260 &&
+        isValidDateKey(data.dateKey) &&
+        data.sequenceNo is int &&
+        data.sequenceNo >= 1 &&
+        data.sequenceNo <= 999999 &&
+        data.snapshotKey is string &&
+        data.snapshotKey.size() >= 1 &&
+        data.snapshotKey.size() <= 500 &&
+        data.customerNo is string &&
+        data.customerNo.size() >= 1 &&
+        data.customerNo.size() <= 64 &&
+        data.customerName is string &&
+        data.customerName.size() >= 1 &&
+        data.customerName.size() <= 160 &&
+        isValidStringArray(data.selectedOrderNos, 200) &&
+        data.shipmentCount is int &&
+        data.shipmentCount >= 0 &&
+        data.shipmentCount <= 200 &&
+        data.totalQty is number &&
+        data.totalQty >= 0 &&
+        data.locationCount is int &&
+        data.locationCount >= 0 &&
+        data.locationCount <= 10000 &&
+        data.mainPairIndex is int &&
+        data.mainPairIndex >= 1 &&
+        data.mainPairIndex <= 9 &&
+        isValidStringArray(data.clusterZones, 20) &&
+        data.isModified is bool &&
+        isValidUserRef(data.createdBy) &&
+        isValidUsername(data.createdByUsername) &&
+        data.savedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReviewPayloadPart(data) {
+      return isTeamId(data.teamId) &&
+        data.kind in ['meta', 'eligible', 'draft'] &&
+        data.partIndex is int &&
+        data.partIndex >= 0 &&
+        data.partIndex <= 500 &&
+        data.itemCount is int &&
+        data.itemCount >= 0 &&
+        data.itemCount <= 500 &&
+        data.data is map &&
+        isValidUserRef(data.createdBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===== 1. Users (Strictly owner-only, no list) =====
+    match /users/{userId} {
+      allow get: if isPasswordSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isPasswordSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['username', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['username', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ===== 2. Workspace State (stateId == 'active') =====
+    match /workspaceState/{stateId} {
+      allow get: if isPasswordSignedIn() && stateId == 'active';
+      allow list: if false;
+      allow create: if isPasswordSignedIn() &&
+        stateId == 'active' &&
+        incoming().keys().hasAll(['teamId', 'activeWmsBatchId', 'wmsRowCount', 'wmsFileName', 'wmsUpdatedBy', 'wmsUpdatedByUsername', 'updatedAt']) &&
+        incoming().keys().hasOnly(['teamId', 'activeWmsBatchId', 'wmsRowCount', 'wmsFileName', 'wmsUpdatedBy', 'wmsUpdatedByUsername', 'updatedAt']) &&
+        isValidWorkspaceState(incoming()) &&
+        incoming().wmsUpdatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/wmsBatches/$(incoming().activeWmsBatchId));
+      allow update: if isPasswordSignedIn() &&
+        stateId == 'active' &&
+        isValidWorkspaceState(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().wmsUpdatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeWmsBatchId',
+          'wmsRowCount',
+          'wmsFileName',
+          'wmsUpdatedBy',
+          'wmsUpdatedByUsername',
+          'updatedAt'
+        ]) &&
+        existsAfter(/databases/$(database)/documents/wmsBatches/$(incoming().activeWmsBatchId));
+      allow delete: if false;
+    }
+
+    // ===== 3. WMS Batches & Chunks =====
+    match /wmsBatches/{batchId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(batchId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(batchId) &&
+        incoming().keys().hasAll(['teamId', 'status', 'rowCount', 'chunkCount', 'fileName', 'createdBy', 'createdByUsername', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['teamId', 'status', 'rowCount', 'chunkCount', 'fileName', 'createdBy', 'createdByUsername', 'createdAt', 'updatedAt']) &&
+        isValidWmsBatch(incoming()) &&
+        incoming().status == 'uploading' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(batchId) &&
+        isValidWmsBatch(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdByUsername == existing().createdByUsername &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().status == 'uploading' &&
+            incoming().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().status in ['uploading', 'active'] &&
+            incoming().status == 'deleting' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              !exists(/databases/$(database)/documents/workspaceState/active) ||
+              getAfter(/databases/$(database)/documents/workspaceState/active).data.activeWmsBatchId != batchId
+            )
+          )
+        );
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(batchId) &&
+        existing().teamId == 'pickplan-main' &&
+        existing().status in ['uploading', 'deleting'];
+
+      match /chunks/{chunkId} {
+        allow get: if isPasswordSignedIn() &&
+          isValidId(batchId) &&
+          isValidId(chunkId) &&
+          (resource == null || existing().teamId == 'pickplan-main');
+        allow list: if isPasswordSignedIn() &&
+          isValidId(batchId) &&
+          existing().teamId == 'pickplan-main';
+        allow create: if isPasswordSignedIn() &&
+          isValidId(batchId) &&
+          isValidId(chunkId) &&
+          incoming().keys().hasAll(['teamId', 'chunkIndex', 'rowCount', 'rows', 'createdBy', 'createdAt']) &&
+          incoming().keys().hasOnly(['teamId', 'chunkIndex', 'rowCount', 'rows', 'createdBy', 'createdAt']) &&
+          isValidWmsBatchChunk(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/wmsBatches/$(batchId));
+        allow update: if false;
+        allow delete: if isPasswordSignedIn() &&
+          isValidId(batchId) &&
+          isValidId(chunkId) &&
+          existing().teamId == 'pickplan-main';
+      }
+    }
+
+    // ===== 4. Outbound Shipments (Upsert per Contact Order No) =====
+    match /outboundShipments/{shipmentId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(shipmentId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(shipmentId) &&
+        incoming().keys().hasAll([
+          'teamId', 'contactOrderNo', 'customerNo', 'customerName',
+          'skuCount', 'totalQty', 'rowCount', 'rows',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'teamId', 'contactOrderNo', 'customerNo', 'customerName',
+          'skuCount', 'totalQty', 'rowCount', 'rows',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOutboundShipment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(shipmentId) &&
+        isValidOutboundShipment(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().contactOrderNo == existing().contactOrderNo &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerNo', 'customerName', 'skuCount', 'totalQty', 'rowCount',
+          'rows', 'updatedBy', 'updatedByUsername', 'updatedAt'
+        ]);
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(shipmentId) &&
+        existing().teamId == 'pickplan-main';
+    }
+
+    // ===== 5. Daily Sequence Counters (DDMMYY) =====
+    match /counters/{dateKey} {
+      allow get: if isPasswordSignedIn() && isValidDateKey(dateKey);
+      allow list: if false;
+      allow create: if isPasswordSignedIn() &&
+        isValidDateKey(dateKey) &&
+        incoming().keys().hasAll(['teamId', 'dateKey', 'lastSequence', 'updatedAt']) &&
+        incoming().keys().hasOnly(['teamId', 'dateKey', 'lastSequence', 'updatedAt']) &&
+        isValidDailyCounter(incoming(), dateKey) &&
+        incoming().lastSequence == 1 &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidDateKey(dateKey) &&
+        isValidDailyCounter(incoming(), dateKey) &&
+        incoming().teamId == existing().teamId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().lastSequence == existing().lastSequence + 1 &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastSequence', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ===== 6. Picking Reviews (Summary + Chunked Payload) =====
+    match /pickingReviews/{reviewId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(reviewId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(reviewId) &&
+        incoming().keys().hasAll([
+          'teamId', 'referenceCode', 'dateKey', 'sequenceNo', 'snapshotKey',
+          'customerNo', 'customerName', 'selectedOrderNos', 'shipmentCount',
+          'totalQty', 'locationCount', 'mainPairIndex', 'clusterZones',
+          'isModified', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'teamId', 'referenceCode', 'dateKey', 'sequenceNo', 'snapshotKey',
+          'customerNo', 'customerName', 'selectedOrderNos', 'shipmentCount',
+          'totalQty', 'locationCount', 'mainPairIndex', 'clusterZones',
+          'isModified', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
+        ]) &&
+        isValidPickingReviewSummary(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().savedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/counters/$(incoming().dateKey));
+      allow update: if isPasswordSignedIn() &&
+        isValidId(reviewId) &&
+        isValidPickingReviewSummary(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().referenceCode == existing().referenceCode &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().sequenceNo == existing().sequenceNo &&
+        incoming().snapshotKey == existing().snapshotKey &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdByUsername == existing().createdByUsername &&
+        incoming().savedAt == existing().savedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalQty', 'locationCount', 'isModified', 'updatedAt'
+        ]);
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(reviewId) &&
+        existing().teamId == 'pickplan-main';
+
+      match /payload/{partId} {
+        allow get: if isPasswordSignedIn() &&
+          isValidId(reviewId) &&
+          isValidId(partId) &&
+          (resource == null || existing().teamId == 'pickplan-main');
+        allow list: if isPasswordSignedIn() &&
+          isValidId(reviewId) &&
+          existing().teamId == 'pickplan-main';
+        allow create: if isPasswordSignedIn() &&
+          isValidId(reviewId) &&
+          isValidId(partId) &&
+          incoming().keys().hasAll(['teamId', 'kind', 'partIndex', 'itemCount', 'data', 'createdBy', 'updatedAt']) &&
+          incoming().keys().hasOnly(['teamId', 'kind', 'partIndex', 'itemCount', 'data', 'createdBy', 'updatedAt']) &&
+          isValidReviewPayloadPart(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/pickingReviews/$(reviewId));
+        allow update: if isPasswordSignedIn() &&
+          isValidId(reviewId) &&
+          isValidReviewPayloadPart(incoming()) &&
+          incoming().teamId == existing().teamId &&
+          incoming().kind == existing().kind &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().kind == 'draft' &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['partIndex', 'itemCount', 'data', 'updatedAt']);
+        allow delete: if isPasswordSignedIn() &&
+          isValidId(reviewId) &&
+          existing().teamId == 'pickplan-main';
+      }
+    }
+  }
+}
