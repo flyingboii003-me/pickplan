@@ -19,6 +19,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
+import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import {
   buildProductNameMap,
   formatDateTime,
@@ -62,19 +63,6 @@ type EditorState =
     }
   | null;
 
-function getErrorMessage(error: unknown, fallback: string): string {
-  if (!(error instanceof Error) || !error.message) return fallback;
-  if (error.message.startsWith('{"error":')) {
-    try {
-      const parsed = JSON.parse(error.message) as { error?: string };
-      return parsed.error || fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return error.message;
-}
-
 export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const {
     wmsRows,
@@ -116,7 +104,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
       .catch((error) => {
         if (!cancelled) {
           setDetailError(
-            getErrorMessage(
+            formatFirestoreErrorMessage(
               error,
               "Gagal memuat detail rekomendasi picking dari Firebase Firestore.",
             ),
@@ -276,7 +264,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
       await action();
     } catch (error) {
       setSaveDraftError(
-        getErrorMessage(
+        formatFirestoreErrorMessage(
           error,
           "Gagal menyimpan perubahan review ke Firebase Firestore.",
         ),

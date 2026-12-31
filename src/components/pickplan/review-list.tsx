@@ -11,21 +11,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
+import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { usePickplan } from "./pickplan-provider";
-
-function getErrorMessage(error: unknown, fallback: string): string {
-  if (!(error instanceof Error) || !error.message) return fallback;
-  if (error.message.startsWith('{"error":')) {
-    try {
-      const parsed = JSON.parse(error.message) as { error?: string };
-      return parsed.error || fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return error.message;
-}
 
 export function ReviewList() {
   const {
@@ -49,7 +37,10 @@ export function ReviewList() {
       await deleteSavedReview(reviewId);
     } catch (error) {
       setActionError(
-        getErrorMessage(error, "Gagal menghapus rekomendasi picking dari Firebase."),
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal menghapus rekomendasi picking dari Firebase.",
+        ),
       );
     } finally {
       setDeletingId(null);
@@ -67,7 +58,7 @@ export function ReviewList() {
       );
     } catch (error) {
       setActionError(
-        getErrorMessage(
+        formatFirestoreErrorMessage(
           error,
           "Gagal memindahkan rekomendasi lama ke Firebase Firestore.",
         ),

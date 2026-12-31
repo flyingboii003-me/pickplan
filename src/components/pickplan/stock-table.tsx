@@ -1,7 +1,16 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { usePickplan } from "@/components/pickplan/pickplan-provider";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
 import { formatNumber } from "@/lib/format";
@@ -66,7 +75,13 @@ function displayValue(value: string | number | undefined): string {
 }
 
 export function StockTable() {
-  const { wmsRows, stockSearchQuery } = usePickplan();
+  const {
+    wmsRows,
+    stockSearchQuery,
+    hasHydratedWorkspace,
+    workspaceError,
+    refreshWorkspace,
+  } = usePickplan();
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [pageState, setPageState] = useState({ query: "", page: 1 });
@@ -175,8 +190,30 @@ export function StockTable() {
           </span>
         </CardHeader>
 
-        <CardContent>
-          {rows.length === 0 ? (
+        <CardContent className="space-y-4">
+          {workspaceError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive"
+            >
+              <span>{workspaceError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshWorkspace()}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Muat Ulang
+              </Button>
+            </div>
+          )}
+          {!hasHydratedWorkspace ? (
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/20 px-4 py-12 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Memuat data stock dari Firebase...
+            </div>
+          ) : rows.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
               <p className="text-sm font-medium text-foreground">Belum ada data stock</p>
               <p className="mt-1 text-xs text-muted-foreground">

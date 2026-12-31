@@ -10,7 +10,12 @@ import {
   useState,
 } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
-import type { IndexedImportRow } from "@/modules/import";
+import { formatFirestoreErrorMessage } from "@/lib/firebase";
+import {
+  OUTBOUND_REQUIRED_COLUMNS,
+  WMS_REQUIRED_COLUMNS,
+  type IndexedImportRow,
+} from "@/modules/import";
 import { buildEligibleStockGroups, type StockProcessingResult } from "@/modules/inventory";
 import {
   createSavedReview,
@@ -122,25 +127,12 @@ interface PickplanContextValue {
 
 const PickplanContext = createContext<PickplanContextValue | null>(null);
 
-function extractReadableError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error) || !error.message) return fallback;
-  if (error.message.startsWith('{"error":')) {
-    try {
-      const parsed = JSON.parse(error.message) as { error?: string };
-      return parsed.error || fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return error.message;
-}
-
 function buildWmsValidationFromRows(
   rows: IndexedImportRow<WmsInventoryRow>[],
 ): DatasetValidationResult | null {
   if (rows.length === 0) return null;
   return validateWmsImport({
-    headers: [],
+    headers: [...WMS_REQUIRED_COLUMNS],
     missingColumns: [],
     rows,
   });
@@ -151,7 +143,7 @@ function buildOutboundValidationFromRows(
 ): DatasetValidationResult | null {
   if (rows.length === 0) return null;
   return validateOutboundImport({
-    headers: [],
+    headers: [...OUTBOUND_REQUIRED_COLUMNS],
     missingColumns: [],
     rows,
   });
@@ -186,69 +178,109 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     setWorkspaceError(null);
 
-    try {
-      const [wmsData, loadedOutboundRows, loadedSummaries] = await Promise.all([
-        loadActiveWmsDataset(),
-        loadOutboundDataset(),
-        loadSavedReviewSummaries(),
-      ]);
+    const [wmsResult, outboundResult, reviewsResult] = await Promise.allSettled([
+      loadActiveWmsDataset(),
+      loadOutboundDataset(),
+      loadSavedReviewSummaries(),
+    ]);
 
-      setWmsRows(wmsData.rows);
-      setWmsMeta(wmsData.meta);
-      setWmsValidation(buildWmsValidationFromRows(wmsData.rows));
+    const errors: string[] = [];
 
-      setOutboundRows(loadedOutboundRows);
-      setOutboundValidation(buildOutboundValidationFromRows(loadedOutboundRows));
-
-      setSavedReviewSummaries(loadedSummaries);
-      setLegacyLocalReviewsCount(readPersistedReviews().length);
-    } catch (error) {
-      setWorkspaceError(
-        extractReadableError(
-          error,
-          "Gagal memuat data ruang kerja dari Firebase Firestore.",
-        ),
+    if (wmsResult.status === "fulfilled") {
+      setWmsRows(wmsResult.value.rows);
+      setWmsMeta(wmsResult.value.meta);
+      setWmsValidation(buildWmsValidationFromRows(wmsResult.value.rows));
+    } else {
+      errors.push(
+        `WMS Inventory: ${formatFirestoreErrorMessage(
+          wmsResult.reason,
+          "Gagal memuat stok WMS dari Firebase.",
+        )}`,
       );
-    } finally {
-      setHasHydratedWorkspace(true);
-      setHasHydratedReviews(true);
     }
+
+    if (outboundResult.status === "fulfilled") {
+      setOutboundRows(outboundResult.value);
+      setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value));
+    } else {
+      errors.push(
+        `Plan Outbound: ${formatFirestoreErrorMessage(
+          outboundResult.reason,
+          "Gagal memuat Plan Outbound dari Firebase.",
+        )}`,
+      );
+    }
+
+    if (reviewsResult.status === "fulfilled") {
+      setSavedReviewSummaries(reviewsResult.value);
+    } else {
+      errors.push(
+        `Daftar Review: ${formatFirestoreErrorMessage(
+          reviewsResult.reason,
+          "Gagal memuat daftar review dari Firebase.",
+        )}`,
+      );
+    }
+
+    setLegacyLocalReviewsCount(readPersistedReviews().length);
+    setWorkspaceError(errors.length > 0 ? errors.join(" · ") : null);
+    setHasHydratedWorkspace(true);
+    setHasHydratedReviews(true);
   }, [user]);
 
   useEffect(() => {
     if (!authReady || !user) return;
     let cancelled = false;
 
-    void Promise.all([
+    void Promise.allSettled([
       loadActiveWmsDataset(),
       loadOutboundDataset(),
       loadSavedReviewSummaries(),
-    ])
-      .then(([wmsData, loadedOutboundRows, loadedSummaries]) => {
-        if (cancelled) return;
-        setWorkspaceError(null);
-        setWmsRows(wmsData.rows);
-        setWmsMeta(wmsData.meta);
-        setWmsValidation(buildWmsValidationFromRows(wmsData.rows));
-        setOutboundRows(loadedOutboundRows);
-        setOutboundValidation(buildOutboundValidationFromRows(loadedOutboundRows));
-        setSavedReviewSummaries(loadedSummaries);
-        setLegacyLocalReviewsCount(readPersistedReviews().length);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setWorkspaceError(
-          extractReadableError(
-            error,
-            "Gagal memuat data ruang kerja dari Firebase Firestore.",
-          ),
+    ]).then(([wmsResult, outboundResult, reviewsResult]) => {
+      if (cancelled) return;
+      const errors: string[] = [];
+
+      if (wmsResult.status === "fulfilled") {
+        setWmsRows(wmsResult.value.rows);
+        setWmsMeta(wmsResult.value.meta);
+        setWmsValidation(buildWmsValidationFromRows(wmsResult.value.rows));
+      } else {
+        errors.push(
+          `WMS Inventory: ${formatFirestoreErrorMessage(
+            wmsResult.reason,
+            "Gagal memuat stok WMS dari Firebase.",
+          )}`,
         );
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setHasHydratedWorkspace(true);
-        setHasHydratedReviews(true);
-      });
+      }
+
+      if (outboundResult.status === "fulfilled") {
+        setOutboundRows(outboundResult.value);
+        setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value));
+      } else {
+        errors.push(
+          `Plan Outbound: ${formatFirestoreErrorMessage(
+            outboundResult.reason,
+            "Gagal memuat Plan Outbound dari Firebase.",
+          )}`,
+        );
+      }
+
+      if (reviewsResult.status === "fulfilled") {
+        setSavedReviewSummaries(reviewsResult.value);
+      } else {
+        errors.push(
+          `Daftar Review: ${formatFirestoreErrorMessage(
+            reviewsResult.reason,
+            "Gagal memuat daftar review dari Firebase.",
+          )}`,
+        );
+      }
+
+      setLegacyLocalReviewsCount(readPersistedReviews().length);
+      setWorkspaceError(errors.length > 0 ? errors.join(" · ") : null);
+      setHasHydratedWorkspace(true);
+      setHasHydratedReviews(true);
+    });
 
     return () => {
       cancelled = true;

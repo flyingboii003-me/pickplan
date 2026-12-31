@@ -237,7 +237,13 @@ export async function replaceWmsDatasetAtomically(
     const stateSnap = await getDoc(doc(db, "workspaceState", "active"));
     stateExists = stateSnap.exists();
     if (stateSnap.exists()) {
-      previousBatchId = String(stateSnap.data().activeWmsBatchId ?? "") || null;
+      const candidatePrevId = String(stateSnap.data().activeWmsBatchId ?? "") || null;
+      if (candidatePrevId) {
+        const prevSnap = await getDoc(doc(db, "wmsBatches", candidatePrevId));
+        if (prevSnap.exists()) {
+          previousBatchId = candidatePrevId;
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, "workspaceState/active");
@@ -901,36 +907,55 @@ export async function saveReviewDraftRows(
         limit(500),
       ),
     );
-    const oldDraftDocs = existingPayloadSnap.docs.filter(
-      (partDoc) => String(partDoc.data().kind ?? "") === "draft",
+    const existingDraftById = new Map(
+      existingPayloadSnap.docs
+        .filter((partDoc) => String(partDoc.data().kind ?? "") === "draft")
+        .map((partDoc) => [partDoc.id, partDoc]),
     );
 
-    const deleteBatch = writeBatch(db);
-    for (const oldDoc of oldDraftDocs) {
-      deleteBatch.delete(oldDoc.ref);
-    }
-    if (oldDraftDocs.length > 0) {
-      await deleteBatch.commit();
-    }
-
     const draftChunks = chunkArray(nextRows, ALLOCATION_CHUNK_SIZE);
+    const activeDraftIds = new Set<string>();
+
     for (const group of chunkArray(
       draftChunks.map((rows, index) => ({ rows, index })),
       BATCH_WRITE_LIMIT,
     )) {
       const write = writeBatch(db);
       for (const { rows, index } of group) {
-        write.set(doc(db, "pickingReviews", reviewId, "payload", `draft-${index}`), {
-          teamId: TEAM_ID,
-          kind: "draft",
-          partIndex: index,
-          itemCount: rows.length,
-          data: sanitizeForFirestore({ rows }),
-          createdBy: actor.uid,
-          updatedAt: serverTimestamp(),
-        });
+        const docId = `draft-${index}`;
+        activeDraftIds.add(docId);
+        const partRef = doc(db, "pickingReviews", reviewId, "payload", docId);
+        if (existingDraftById.has(docId)) {
+          write.update(partRef, {
+            partIndex: index,
+            itemCount: rows.length,
+            data: sanitizeForFirestore({ rows }),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          write.set(partRef, {
+            teamId: TEAM_ID,
+            kind: "draft",
+            partIndex: index,
+            itemCount: rows.length,
+            data: sanitizeForFirestore({ rows }),
+            createdBy: actor.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
       await write.commit();
+    }
+
+    const surplusOldDrafts = [...existingDraftById.entries()]
+      .filter(([docId]) => !activeDraftIds.has(docId))
+      .map(([, docSnap]) => docSnap);
+    for (const group of chunkArray(surplusOldDrafts, BATCH_WRITE_LIMIT)) {
+      const deleteBatch = writeBatch(db);
+      for (const oldDoc of group) {
+        deleteBatch.delete(oldDoc.ref);
+      }
+      await deleteBatch.commit();
     }
 
     const summaryBatch = writeBatch(db);

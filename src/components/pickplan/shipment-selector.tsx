@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Search } from "lucide-react";
+import { ArrowLeft, Loader2, RefreshCw, Search } from "lucide-react";
 import {
   Badge,
   Button,
@@ -13,6 +13,7 @@ import {
   CardTitle,
   Input,
 } from "@/components/ui";
+import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import { buildProductNameMap, formatNumber } from "@/lib/format";
 import {
   groupAllocationsByShipment,
@@ -34,6 +35,9 @@ export function ShipmentSelector() {
     selectionValidation,
     aggregatedDemand,
     savedReviewSummaries,
+    hasHydratedWorkspace,
+    workspaceError,
+    refreshWorkspace,
     setShipmentMode,
     toggleOrderNo,
     clearSelectedShipments,
@@ -119,9 +123,10 @@ export function ShipmentSelector() {
       });
     } catch (error) {
       setSaveRecommendationError(
-        error instanceof Error
-          ? error.message
-          : "Gagal menyimpan rekomendasi picking ke Firebase.",
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal menyimpan rekomendasi picking ke Firebase.",
+        ),
       );
     } finally {
       setIsSavingRecommendation(false);
@@ -229,29 +234,85 @@ export function ShipmentSelector() {
     );
   }, [shipments, query]);
 
-  if (shipments.length === 0) {
+  if (!hasHydratedWorkspace) {
     return (
       <Card>
-        <CardHeader>
-          <CardTitle>Data Plan Outbound Belum Tersedia</CardTitle>
-          <CardDescription>
-            Impor dan validasi data WMS Inventory serta Plan Outbound terlebih dahulu.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link href="/">
-            <Button variant="outline" size="sm">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Kembali ke Impor &amp; Validasi
-            </Button>
-          </Link>
+        <CardContent className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Memuat data stok WMS dan Plan Outbound dari Firebase...
         </CardContent>
       </Card>
     );
   }
 
+  if (shipments.length === 0) {
+    return (
+      <div className="space-y-4">
+        {workspaceError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive"
+          >
+            <span>{workspaceError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refreshWorkspace()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Muat Ulang
+            </Button>
+          </div>
+        )}
+        <Card>
+          <CardHeader>
+            <CardTitle>Data Plan Outbound Belum Tersedia</CardTitle>
+            <CardDescription>
+              Impor dan validasi data WMS Inventory serta Plan Outbound terlebih dahulu.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-2">
+            <Link href="/">
+              <Button variant="outline" size="sm">
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Kembali ke Impor &amp; Validasi
+              </Button>
+            </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void refreshWorkspace()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Segarkan dari Firebase
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {workspaceError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive"
+        >
+          <span>{workspaceError}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void refreshWorkspace()}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Muat Ulang
+          </Button>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader>
