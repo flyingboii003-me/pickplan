@@ -588,6 +588,7 @@ export function AllocationEditorModal({
                         <th className="px-2.5 py-2">Location No</th>
                         <th className="px-2.5 py-2">Product No</th>
                         <th className="px-2.5 py-2 text-right">Sisa Qty</th>
+                        <th className="px-2.5 py-2 text-right text-destructive">PI Plan Qty</th>
                         <th className="bg-primary/15 px-2.5 py-2 text-right text-primary">
                           Pick Qty
                         </th>
@@ -665,6 +666,11 @@ export function AllocationEditorModal({
                               {option.remainingQty <= 0
                                 ? "Habis"
                                 : formatNumber(option.remainingQty)}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-bold tabular-nums text-destructive">
+                              {formatNumber(
+                                Math.max(0, option.totalAvailableQty - option.remainingQty),
+                              )}
                             </td>
                             <td
                               className={`whitespace-nowrap px-2 py-1.5 text-right ${

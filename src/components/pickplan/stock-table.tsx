@@ -76,7 +76,7 @@ function displayValue(value: string | number | undefined): string {
 
 export function StockTable() {
   const {
-    wmsRows,
+    effectiveWmsRows,
     stockSearchQuery,
     hasHydratedWorkspace,
     workspaceError,
@@ -90,7 +90,7 @@ export function StockTable() {
 
   const rows = useMemo<StockRow[]>(
     () =>
-      wmsRows.map((entry, index) => {
+      effectiveWmsRows.map((entry, index) => {
         const parsedLocation = parseLocationNo(entry.data.locationNo);
         return {
           key: entry.rowNumber,
@@ -105,7 +105,7 @@ export function StockTable() {
           data: entry.data,
         };
       }),
-    [wmsRows],
+    [effectiveWmsRows],
   );
 
   const filteredRows = useMemo(() => {
@@ -257,7 +257,7 @@ export function StockTable() {
                         <td className="whitespace-nowrap px-3 py-3 font-medium text-foreground">{row.productNo}</td>
                         <td className="min-w-56 px-3 py-3 text-foreground">{row.productName}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">{formatQuantity(row.availableQty)}</td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">{formatQuantity(row.piPlanQty)}</td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-destructive">{formatQuantity(row.piPlanQty)}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">{formatQuantity(row.remainQty)}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-center">
                           <Button type="button" variant="outline" size="sm" onClick={() => setSelectedRow(row)}>
@@ -363,7 +363,13 @@ export function StockTable() {
                   <p className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
                     {field.label}
                   </p>
-                  <p className="mt-1 break-words text-sm font-medium text-foreground">
+                  <p
+                    className={`mt-1 break-words text-sm ${
+                      field.key === "piPlanQty"
+                        ? "font-mono font-bold tabular-nums text-destructive"
+                        : "font-medium text-foreground"
+                    }`}
+                  >
                     {displayValue(selectedRow.data[field.key] as string | number | undefined)}
                   </p>
                 </div>
