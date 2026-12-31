@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Minus, Plus, X } from "lucide-react";
-import { Button } from "@/components/ui";
-import { getLocationTypeLabel } from "@/lib/format";
+import { Plus, RotateCcw, Search, X } from "lucide-react";
+import { Badge, Button } from "@/components/ui";
+import { formatNumber, getLocationTypeLabel } from "@/lib/format";
+import {
+  ELIGIBLE_PRODUCT_GRADE,
+  ELIGIBLE_PRODUCT_STATE,
+} from "@/modules/inventory";
 import {
   getEligibleLocationOptions,
+  type EligibleLocationOption,
   type ReviewAllocationRow,
 } from "@/modules/picking";
 import type { EligibleStockGroup } from "@/types";
@@ -14,6 +19,12 @@ export interface AllocationModalSkuOption {
   productNo: string;
   productName: string;
   shortageQty: number;
+  planQty?: number;
+}
+
+export interface AllocationSelectionItem {
+  locationNo: string;
+  qty: number;
 }
 
 interface AllocationEditorModalProps {
@@ -27,9 +38,55 @@ interface AllocationEditorModalProps {
   onConfirm: (payload: {
     contactOrderNo: string;
     productNo: string;
-    locationNo: string;
-    qty: number;
+    selections: AllocationSelectionItem[];
   }) => string | null;
+}
+
+function getSourceFieldSummary(
+  option: EligibleLocationOption,
+  field: "lotNo" | "invenNo" | "palletNo",
+): string {
+  const values = [
+    ...new Set(
+      option.sources
+        .map((source) => source[field]?.trim())
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ];
+  return values.length > 0 ? values.join(", ") : "—";
+}
+
+function ReadOnlyField({
+  label,
+  value,
+  alignRight = false,
+  mono = false,
+  highlight = false,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  alignRight?: boolean;
+  mono?: boolean;
+  highlight?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={`flex items-center gap-2 ${className}`}>
+      <span className="w-28 shrink-0 text-xs font-medium text-muted-foreground">
+        {label}
+      </span>
+      <div
+        className={`flex h-8 min-w-0 flex-1 items-center rounded-md border px-2.5 text-xs ${
+          highlight
+            ? "border-primary/40 bg-primary/10 font-bold text-primary"
+            : "border-border bg-muted/60 font-medium text-foreground"
+        } ${alignRight ? "justify-end tabular-nums" : ""} ${mono ? "font-mono" : ""}`}
+      >
+        <span className="truncate">{value}</span>
+      </div>
+    </div>
+  );
 }
 
 export function AllocationEditorModal({
@@ -45,12 +102,18 @@ export function AllocationEditorModal({
   const [selectedProductNo, setSelectedProductNo] = useState(
     initialRow?.productNo ?? skuOptions[0]?.productNo ?? "",
   );
-  const [selectedLocationNo, setSelectedLocationNo] = useState(
-    initialRow?.locationNo ?? "",
+  const [selectedQtyMap, setSelectedQtyMap] = useState<Record<string, string>>(
+    () => {
+      if (mode === "edit" && initialRow && initialRow.qty > 0) {
+        return { [initialRow.locationNo]: String(initialRow.qty) };
+      }
+      return {};
+    },
   );
-  const [qtyText, setQtyText] = useState(
-    initialRow ? String(initialRow.qty > 0 ? initialRow.qty : 1) : "1",
-  );
+  const [lotFilterInput, setLotFilterInput] = useState("");
+  const [locationFilterInput, setLocationFilterInput] = useState("");
+  const [appliedLotFilter, setAppliedLotFilter] = useState("");
+  const [appliedLocationFilter, setAppliedLocationFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -69,6 +132,7 @@ export function AllocationEditorModal({
             productNo: initialRow.productNo,
             productName: initialRow.productName,
             shortageQty: 0,
+            planQty: initialRow.qty,
           }
         : null),
     [skuOptions, selectedProductNo, initialRow],
@@ -84,86 +148,176 @@ export function AllocationEditorModal({
     );
   }, [stockPool, selectedProductNo, allRows, mode, initialRow]);
 
-  const effectiveLocationNo = useMemo(() => {
-    if (
-      selectedLocationNo &&
-      locationOptions.some(
-        (opt) =>
-          opt.locationNo === selectedLocationNo &&
-          (opt.remainingQty > 0 || opt.locationNo === initialRow?.locationNo),
-      )
-    ) {
-      return selectedLocationNo;
-    }
-    return (
-      locationOptions.find((opt) => opt.remainingQty > 0)?.locationNo ??
-      locationOptions[0]?.locationNo ??
-      ""
-    );
-  }, [selectedLocationNo, locationOptions, initialRow]);
+  const filteredOptions = useMemo(() => {
+    const lotQuery = appliedLotFilter.trim().toLowerCase();
+    const locQuery = appliedLocationFilter.trim().toLowerCase();
+    return locationOptions.filter((option) => {
+      if (locQuery && !option.locationNo.toLowerCase().includes(locQuery)) {
+        return false;
+      }
+      if (lotQuery) {
+        const lotSummary = getSourceFieldSummary(option, "lotNo").toLowerCase();
+        if (!lotSummary.includes(lotQuery)) return false;
+      }
+      return true;
+    });
+  }, [locationOptions, appliedLotFilter, appliedLocationFilter]);
 
-  const activeLocation = useMemo(
-    () =>
-      locationOptions.find((opt) => opt.locationNo === effectiveLocationNo) ??
-      null,
-    [locationOptions, effectiveLocationNo],
+  const optionByLocationNo = useMemo(
+    () => new Map(locationOptions.map((option) => [option.locationNo, option])),
+    [locationOptions],
   );
 
-  const maxQty = activeLocation?.remainingQty ?? 0;
-  const parsedQty = Number(qtyText);
+  const totalAvailableFiltered = useMemo(
+    () =>
+      filteredOptions.reduce(
+        (sum, option) => sum + Math.max(0, option.remainingQty),
+        0,
+      ),
+    [filteredOptions],
+  );
 
-  function clampQtyValue(next: number) {
-    if (maxQty <= 0) {
-      setQtyText("0");
-      return;
+  const selectedEntries = useMemo(() => {
+    const entries: Array<{
+      locationNo: string;
+      qtyText: string;
+      parsedQty: number;
+      maxQty: number;
+    }> = [];
+    for (const [locationNo, qtyText] of Object.entries(selectedQtyMap)) {
+      const option = optionByLocationNo.get(locationNo);
+      if (!option) continue;
+      const parsedQty = Number(qtyText);
+      entries.push({
+        locationNo,
+        qtyText,
+        parsedQty: Number.isFinite(parsedQty) ? parsedQty : 0,
+        maxQty: option.remainingQty,
+      });
     }
-    setQtyText(String(Math.max(1, Math.min(maxQty, Math.floor(next)))));
+    return entries;
+  }, [selectedQtyMap, optionByLocationNo]);
+
+  const selectedPlanQty = useMemo(
+    () =>
+      selectedEntries.reduce(
+        (sum, entry) =>
+          sum + (Number.isFinite(entry.parsedQty) && entry.parsedQty > 0 ? entry.parsedQty : 0),
+        0,
+      ),
+    [selectedEntries],
+  );
+
+  const planQty = useMemo(() => {
+    if (activeSku?.planQty && activeSku.planQty > 0) return activeSku.planQty;
+    if (activeSku?.shortageQty && activeSku.shortageQty > 0) return activeSku.shortageQty;
+    return initialRow?.qty ?? 0;
+  }, [activeSku, initialRow]);
+
+  const hasActiveFilter = Boolean(
+    appliedLotFilter.trim() || appliedLocationFilter.trim(),
+  );
+
+  function handleApplySearch() {
+    setAppliedLotFilter(lotFilterInput);
+    setAppliedLocationFilter(locationFilterInput);
+  }
+
+  function handleClearSearch() {
+    setLotFilterInput("");
+    setLocationFilterInput("");
+    setAppliedLotFilter("");
+    setAppliedLocationFilter("");
+  }
+
+  function handleSkuChange(nextProductNo: string) {
+    setSelectedProductNo(nextProductNo);
+    setSelectedQtyMap({});
     setError(null);
   }
 
-  function handleSelectLocation(locationNo: string, remainingQty: number) {
-    setSelectedLocationNo(locationNo);
-    setError(null);
-    if (remainingQty <= 0) {
-      setQtyText("0");
+  function handleToggleRow(option: EligibleLocationOption) {
+    if (option.remainingQty <= 0 && !(option.locationNo in selectedQtyMap)) {
       return;
     }
-    const current = Number(qtyText);
-    if (!Number.isInteger(current) || current < 1) {
-      setQtyText("1");
-    } else if (current > remainingQty) {
-      setQtyText(String(remainingQty));
-    }
+
+    setError(null);
+    setSelectedQtyMap((prev) => {
+      if (option.locationNo in prev) {
+        const next = { ...prev };
+        delete next[option.locationNo];
+        return next;
+      }
+
+      const currentSelectedTotal = Object.entries(prev).reduce((sum, [, value]) => {
+        const n = Number(value);
+        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+      }, 0);
+      const remainingNeed =
+        planQty > 0 ? Math.max(1, planQty - currentSelectedTotal) : option.remainingQty;
+      const defaultQty = Math.max(
+        1,
+        Math.min(option.remainingQty, remainingNeed),
+      );
+
+      return {
+        ...prev,
+        [option.locationNo]: String(defaultQty),
+      };
+    });
   }
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function handleQtyChange(option: EligibleLocationOption, rawValue: string) {
+    setError(null);
+    if (rawValue === "") {
+      setSelectedQtyMap((prev) => ({ ...prev, [option.locationNo]: "" }));
+      return;
+    }
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) return;
+
+    setSelectedQtyMap((prev) => ({
+      ...prev,
+      [option.locationNo]: String(Math.floor(parsed)),
+    }));
+  }
+
+  function handleSubmit() {
     if (!selectedProductNo) {
       setError("Pilih SKU terlebih dahulu.");
       return;
     }
-    if (!effectiveLocationNo || !activeLocation) {
-      setError("Pilih lokasi stok eligible terlebih dahulu.");
+    if (selectedEntries.length === 0) {
+      setError("Centang minimal satu lokasi stok eligible.");
       return;
     }
-    if (maxQty <= 0) {
-      setError("Sisa stok di lokasi ini sudah habis.");
-      return;
-    }
-    if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
-      setError("Qty harus berupa angka bulat lebih dari 0.");
-      return;
-    }
-    if (parsedQty > maxQty) {
-      setError(`Qty melebihi sisa stok lokasi (maks. ${maxQty} karton).`);
-      return;
+
+    const selections: AllocationSelectionItem[] = [];
+    for (const entry of selectedEntries) {
+      if (entry.maxQty <= 0) {
+        setError(`Sisa stok di ${entry.locationNo} sudah habis.`);
+        return;
+      }
+      if (!Number.isInteger(entry.parsedQty) || entry.parsedQty <= 0) {
+        setError(`Pick Qty di ${entry.locationNo} harus berupa angka bulat lebih dari 0.`);
+        return;
+      }
+      if (entry.parsedQty > entry.maxQty) {
+        setError(
+          `Pick Qty di ${entry.locationNo} melebihi sisa stok (maks. ${formatNumber(entry.maxQty)} karton).`,
+        );
+        return;
+      }
+      selections.push({
+        locationNo: entry.locationNo,
+        qty: entry.parsedQty,
+      });
     }
 
     const submitError = onConfirm({
       contactOrderNo,
       productNo: selectedProductNo,
-      locationNo: effectiveLocationNo,
-      qty: parsedQty,
+      selections,
     });
 
     if (submitError) {
@@ -174,9 +328,44 @@ export function AllocationEditorModal({
     onClose();
   }
 
+  const allVisibleSelectableChecked =
+    filteredOptions.some((opt) => opt.remainingQty > 0) &&
+    filteredOptions
+      .filter((opt) => opt.remainingQty > 0)
+      .every((opt) => opt.locationNo in selectedQtyMap);
+
+  function handleToggleAllVisible() {
+    const selectable = filteredOptions.filter((opt) => opt.remainingQty > 0);
+    if (selectable.length === 0) return;
+
+    setError(null);
+    if (allVisibleSelectableChecked) {
+      setSelectedQtyMap((prev) => {
+        const next = { ...prev };
+        for (const opt of selectable) {
+          delete next[opt.locationNo];
+        }
+        return next;
+      });
+      return;
+    }
+
+    setSelectedQtyMap((prev) => {
+      const next = { ...prev };
+      for (const opt of selectable) {
+        if (!(opt.locationNo in next)) {
+          next[opt.locationNo] = String(opt.remainingQty);
+        }
+      }
+      return next;
+    });
+  }
+
+  const qtyDiff = planQty > 0 ? selectedPlanQty - planQty : 0;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 print:hidden"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-5 print:hidden"
       onClick={onClose}
       role="presentation"
     >
@@ -185,30 +374,16 @@ export function AllocationEditorModal({
         aria-modal="true"
         aria-labelledby="allocation-editor-title"
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-border bg-card shadow-modal"
+        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-modal"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-5 py-3.5">
           <div className="min-w-0">
             <h2
               id="allocation-editor-title"
-              className="text-base font-bold tracking-tight text-foreground"
+              className="text-sm font-bold tracking-tight text-foreground sm:text-base"
             >
-              {mode === "edit" ? "Ubah Lokasi & Qty" : "Tambah Item Alokasi"}
+              {mode === "edit" ? "Manual Picking Plan — Ubah Lokasi & Qty" : "Manual Picking Plan — Tambah Alokasi"}
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Shipment{" "}
-              <span className="font-mono font-semibold text-foreground">
-                {contactOrderNo}
-              </span>
-              {activeSku && mode === "edit" && (
-                <>
-                  {" · "}
-                  <span className="font-mono font-semibold text-foreground">
-                    {activeSku.productNo}
-                  </span>
-                </>
-              )}
-            </p>
           </div>
           <button
             type="button"
@@ -220,195 +395,373 @@ export function AllocationEditorModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 px-5 py-4">
-          {mode === "edit" && activeSku ? (
-            <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5">
-              <p className="font-mono text-xs font-bold text-foreground">
-                {activeSku.productNo}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {activeSku.productName}
-              </p>
-            </div>
-          ) : (
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-foreground">
-                1. Pilih SKU
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="grid gap-2.5 rounded-lg border border-border bg-background p-3.5 lg:grid-cols-2 lg:gap-x-6">
+            <div className="flex items-center gap-2 lg:col-span-2">
+              <span className="w-28 shrink-0 text-xs font-medium text-muted-foreground">
+                Product No
               </span>
-              <select
-                value={selectedProductNo}
-                onChange={(event) => {
-                  setSelectedProductNo(event.target.value);
-                  setSelectedLocationNo("");
-                  setQtyText("1");
-                  setError(null);
-                }}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 font-mono text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {skuOptions.map((sku) => (
-                  <option key={sku.productNo} value={sku.productNo}>
-                    {sku.productNo} — {sku.productName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                {mode === "edit" ? "1. Pilih Lokasi Eligible" : "2. Pilih Lokasi Eligible"}
-              </span>
-              <span className="text-2xs text-muted-foreground">
-                Urut terdekat staging
-              </span>
-            </div>
-
-            {locationOptions.length > 0 ? (
-              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                {locationOptions.map((option) => {
-                  const isSelected = option.locationNo === effectiveLocationNo;
-                  const isUnavailable = option.remainingQty <= 0;
-                  const kind = getLocationTypeLabel(
-                    option.location.locationType,
-                    option.location.isDeep,
-                  );
-
-                  return (
-                    <button
-                      key={option.locationNo}
-                      type="button"
-                      disabled={isUnavailable}
-                      onClick={() =>
-                        handleSelectLocation(
-                          option.locationNo,
-                          option.remainingQty,
-                        )
-                      }
-                      className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
-                        isSelected
-                          ? "border-primary bg-primary/5 ring-1 ring-primary"
-                          : isUnavailable
-                            ? "cursor-not-allowed border-border/60 bg-muted/30 opacity-55"
-                            : "border-border bg-background hover:border-primary/40 hover:bg-muted/30"
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-card"
-                          }`}
-                        >
-                          {isSelected && <Check className="h-3 w-3" />}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-mono text-xs font-bold text-foreground">
-                            {option.locationNo}
-                          </p>
-                          <p className="text-2xs text-muted-foreground">{kind}</p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-right font-mono text-xs font-semibold text-foreground tabular-nums">
-                        {isUnavailable
-                          ? "Habis"
-                          : `Sisa ${option.remainingQty} krt`}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,220px)_1fr]">
+                {mode === "edit" && activeSku ? (
+                  <div className="flex h-8 items-center rounded-md border border-border bg-muted/60 px-2.5 font-mono text-xs font-semibold text-foreground">
+                    <span className="truncate">{activeSku.productNo}</span>
+                  </div>
+                ) : (
+                  <select
+                    value={selectedProductNo}
+                    onChange={(event) => handleSkuChange(event.target.value)}
+                    aria-label="Pilih Product No"
+                    className="h-8 w-full rounded-md border border-input bg-card px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                  >
+                    {skuOptions.map((sku) => (
+                      <option key={sku.productNo} value={sku.productNo}>
+                        {sku.productNo}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <div className="flex h-8 items-center rounded-md border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground">
+                  <span className="truncate">
+                    {activeSku?.productName || "—"}
+                  </span>
+                </div>
               </div>
-            ) : (
-              <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-                Tidak ada stok eligible untuk SKU ini.
-              </p>
+            </div>
+
+            <ReadOnlyField
+              label="Product Grade"
+              value={ELIGIBLE_PRODUCT_GRADE}
+            />
+            <ReadOnlyField
+              label="Product State"
+              value={ELIGIBLE_PRODUCT_STATE}
+            />
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="modal-lot-filter"
+                className="w-28 shrink-0 text-xs font-medium text-muted-foreground"
+              >
+                Lot No
+              </label>
+              <input
+                id="modal-lot-filter"
+                type="text"
+                value={lotFilterInput}
+                onChange={(event) => setLotFilterInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    handleApplySearch();
+                  }
+                }}
+                placeholder="Filter Lot No..."
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+              />
+            </div>
+
+            <ReadOnlyField
+              label="Shipment"
+              value={contactOrderNo}
+              mono
+            />
+
+            <ReadOnlyField
+              label="Plan Qty"
+              value={`${formatNumber(planQty)} krt`}
+              alignRight
+              mono
+            />
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="modal-location-filter"
+                className="w-28 shrink-0 text-xs font-medium text-muted-foreground"
+              >
+                Location No
+              </label>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <input
+                  id="modal-location-filter"
+                  type="text"
+                  value={locationFilterInput}
+                  onChange={(event) => setLocationFilterInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleApplySearch();
+                    }
+                  }}
+                  placeholder="Contoh: NK-01, STG-A..."
+                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleApplySearch}
+                  className="h-8 shrink-0 px-2.5 text-xs"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  Cari
+                </Button>
+                {hasActiveFilter && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleClearSearch}
+                    aria-label="Reset filter"
+                    className="h-8 w-8 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <ReadOnlyField
+              label="Selected Qty"
+              value={`${formatNumber(selectedPlanQty)} krt`}
+              alignRight
+              mono
+              highlight={selectedPlanQty > 0}
+            />
+
+            {planQty > 0 && (
+              <div className="flex items-center gap-2 lg:justify-end">
+                {qtyDiff === 0 ? (
+                  <Badge variant="success">Sesuai Plan Qty</Badge>
+                ) : qtyDiff < 0 ? (
+                  <Badge variant="warning">
+                    Kurang {formatNumber(Math.abs(qtyDiff))} krt
+                  </Badge>
+                ) : (
+                  <Badge variant="info">
+                    Lebih +{formatNumber(qtyDiff)} krt
+                  </Badge>
+                )}
+              </div>
             )}
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                {mode === "edit" ? "2. Qty Picking (Karton)" : "3. Qty Picking (Karton)"}
-              </span>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                Maks. {maxQty} krt
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-lg border border-input bg-background p-0.5">
-                <button
-                  type="button"
-                  disabled={maxQty <= 0 || parsedQty <= 1}
-                  onClick={() => clampQtyValue((Number.isFinite(parsedQty) ? parsedQty : 1) - 1)}
-                  aria-label="Kurangi qty"
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted disabled:opacity-40"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={maxQty > 0 ? maxQty : undefined}
-                  step={1}
-                  value={qtyText}
-                  onChange={(event) => {
-                    setQtyText(event.target.value);
-                    setError(null);
-                  }}
-                  aria-label="Qty picking dalam karton"
-                  className="h-8 w-20 bg-transparent text-center font-mono text-sm font-bold text-foreground outline-none tabular-nums"
-                />
-                <button
-                  type="button"
-                  disabled={maxQty <= 0 || parsedQty >= maxQty}
-                  onClick={() => clampQtyValue((Number.isFinite(parsedQty) ? parsedQty : 0) + 1)}
-                  aria-label="Tambah qty"
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted disabled:opacity-40"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-primary">
+                  Inventory List
+                </h3>
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {filteredOptions.length} lokasi · Total sisa{" "}
+                  <strong className="text-foreground">
+                    {formatNumber(totalAvailableFiltered)}
+                  </strong>{" "}
+                  krt
+                </span>
               </div>
-
-              {maxQty > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeSku && activeSku.shortageQty > 0 && activeSku.shortageQty <= maxQty && (
-                    <button
-                      type="button"
-                      onClick={() => clampQtyValue(activeSku.shortageQty)}
-                      className="rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                    >
-                      Kurang ({activeSku.shortageQty})
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => clampQtyValue(maxQty)}
-                    className="rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    Maks ({maxQty})
-                  </button>
-                </div>
-              )}
+              <span className="text-2xs text-muted-foreground tabular-nums">
+                Terpilih:{" "}
+                <strong className="text-primary">
+                  {selectedEntries.length} lokasi
+                </strong>{" "}
+                ({formatNumber(selectedPlanQty)} krt)
+              </span>
             </div>
+
+            {filteredOptions.length > 0 ? (
+              <div className="overflow-hidden rounded-lg border border-border">
+                <div className="max-h-[42vh] overflow-auto">
+                  <table className="data-table w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 z-10 border-b border-border bg-muted text-muted-foreground">
+                      <tr>
+                        <th className="w-9 px-2 py-2 text-center">No</th>
+                        <th className="w-9 px-2 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleSelectableChecked}
+                            onChange={handleToggleAllVisible}
+                            aria-label="Pilih semua lokasi tersedia"
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                        </th>
+                        <th className="px-2.5 py-2 text-center">Level</th>
+                        <th className="px-2.5 py-2">Location No</th>
+                        <th className="px-2.5 py-2">Product No</th>
+                        <th className="px-2.5 py-2 text-right">Sisa Qty</th>
+                        <th className="px-2.5 py-2 text-right text-destructive">PI Plan Qty</th>
+                        <th className="bg-primary/15 px-2.5 py-2 text-right text-primary">
+                          Pick Qty
+                        </th>
+                        <th className="px-2.5 py-2">Lot No</th>
+                        <th className="px-2.5 py-2">Inven No</th>
+                        <th className="px-2.5 py-2">Pallet No</th>
+                        <th className="px-2.5 py-2">Product Grade</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {filteredOptions.map((option, index) => {
+                        const isChecked = option.locationNo in selectedQtyMap;
+                        const isUnavailable = option.remainingQty <= 0 && !isChecked;
+                        const pickQtyValue = selectedQtyMap[option.locationNo] ?? "";
+                        const numericPickQty = Number(pickQtyValue);
+                        const isRowInvalid =
+                          isChecked &&
+                          (!Number.isInteger(numericPickQty) ||
+                            numericPickQty <= 0 ||
+                            numericPickQty > option.remainingQty);
+                        const levelDisplay =
+                          option.location.locationType === "staging"
+                            ? "0"
+                            : String(option.location.level ?? "—");
+                        const typeLabel = getLocationTypeLabel(
+                          option.location.locationType,
+                          option.location.isDeep,
+                        );
+
+                        return (
+                          <tr
+                            key={option.locationNo}
+                            onClick={() => handleToggleRow(option)}
+                            className={`transition-colors ${
+                              isUnavailable
+                                ? "cursor-not-allowed bg-muted/40 opacity-55"
+                                : isChecked
+                                  ? "cursor-pointer bg-primary/5"
+                                  : index % 2 === 1
+                                    ? "cursor-pointer bg-success/5 hover:bg-muted/40"
+                                    : "cursor-pointer bg-card hover:bg-muted/40"
+                            }`}
+                          >
+                            <td className="px-2 py-2 text-center font-mono text-2xs text-muted-foreground tabular-nums">
+                              {index + 1}
+                            </td>
+                            <td
+                              className="px-2 py-2 text-center"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={isUnavailable}
+                                onChange={() => handleToggleRow(option)}
+                                aria-label={`Pilih lokasi ${option.locationNo}`}
+                                className="h-3.5 w-3.5 rounded"
+                              />
+                            </td>
+                            <td className="px-2.5 py-2 text-center font-mono tabular-nums text-foreground">
+                              {levelDisplay}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2">
+                              <span className="font-mono font-semibold text-foreground">
+                                {option.locationNo}
+                              </span>
+                              <span className="ml-1.5 text-2xs text-muted-foreground">
+                                {typeLabel}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                              {selectedProductNo}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-semibold tabular-nums text-foreground">
+                              {option.remainingQty <= 0
+                                ? "Habis"
+                                : formatNumber(option.remainingQty)}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-bold tabular-nums text-destructive">
+                              {formatNumber(
+                                Math.max(0, option.totalAvailableQty - option.remainingQty),
+                              )}
+                            </td>
+                            <td
+                              className={`whitespace-nowrap px-2 py-1.5 text-right ${
+                                isChecked ? "bg-primary/15" : "bg-primary/8"
+                              }`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              {isChecked ? (
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={option.remainingQty > 0 ? option.remainingQty : undefined}
+                                  step={1}
+                                  value={pickQtyValue}
+                                  onChange={(event) =>
+                                    handleQtyChange(option, event.target.value)
+                                  }
+                                  aria-label={`Pick Qty ${option.locationNo}`}
+                                  className={`h-7 w-20 rounded border bg-card px-2 text-right font-mono text-xs font-bold outline-none tabular-nums focus-visible:ring-2 ${
+                                    isRowInvalid
+                                      ? "border-destructive text-destructive focus-visible:ring-destructive/30"
+                                      : "border-primary/50 text-primary focus-visible:ring-ring/30"
+                                  }`}
+                                />
+                              ) : (
+                                <span className="font-mono text-2xs text-muted-foreground/80 tabular-nums">
+                                  0
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                              {getSourceFieldSummary(option, "lotNo")}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                              {getSourceFieldSummary(option, "invenNo")}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                              {getSourceFieldSummary(option, "palletNo")}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 text-muted-foreground">
+                              {ELIGIBLE_PRODUCT_GRADE}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+                Tidak ada lokasi stok eligible yang cocok dengan filter.
+              </div>
+            )}
           </div>
 
           {error && (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            >
               {error}
             </p>
           )}
+        </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-5 py-3">
+          <div className="text-xs text-muted-foreground tabular-nums">
+            <strong className="text-foreground">
+              {selectedEntries.length}
+            </strong>{" "}
+            lokasi dipilih · Total{" "}
+            <strong className="text-primary">
+              {formatNumber(selectedPlanQty)} krt
+            </strong>
+          </div>
+          <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
               Batal
             </Button>
-            <Button type="submit" size="sm" disabled={maxQty <= 0 || !activeLocation}>
-              {mode === "edit" ? "Simpan Perubahan" : "Tambahkan Item"}
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleSubmit}
+              disabled={selectedEntries.length === 0}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {mode === "edit" ? "Simpan Perubahan" : "Tambahkan"}
             </Button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );

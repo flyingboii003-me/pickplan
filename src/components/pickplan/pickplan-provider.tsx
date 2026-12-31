@@ -16,7 +16,12 @@ import {
   WMS_REQUIRED_COLUMNS,
   type IndexedImportRow,
 } from "@/modules/import";
-import { buildEligibleStockGroups, type StockProcessingResult } from "@/modules/inventory";
+import {
+  applyPiPlanToWmsEntries,
+  buildEligibleStockGroups,
+  calculateReservedPiPlanBySkuLocation,
+  type StockProcessingResult,
+} from "@/modules/inventory";
 import {
   createSavedReview,
   deleteOutboundShipment,
@@ -66,6 +71,8 @@ import type {
 
 interface PickplanContextValue {
   wmsRows: IndexedImportRow<WmsInventoryRow>[];
+  effectiveWmsRows: IndexedImportRow<WmsInventoryRow>[];
+  reservedPiPlanBySkuLocation: Map<string, number>;
   wmsMeta: WmsWorkspaceMeta | null;
   stockSearchQuery: string;
   setStockSearchQuery: (query: string) => void;
@@ -213,6 +220,20 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
     if (reviewsResult.status === "fulfilled") {
       setSavedReviewSummaries(reviewsResult.value);
+      const detailResults = await Promise.allSettled(
+        reviewsResult.value.map((summary) => loadSavedReviewDetail(summary.id)),
+      );
+      const loadedDetails: SavedReviewRecord[] = [];
+      for (const detail of detailResults) {
+        if (detail.status === "fulfilled" && detail.value) {
+          loadedDetails.push(detail.value);
+          rowCountersRef.current.set(
+            detail.value.id,
+            getNextReviewRowCounter(detail.value.draftRows),
+          );
+        }
+      }
+      setSavedReviews(loadedDetails);
     } else {
       errors.push(
         `Daftar Review: ${formatFirestoreErrorMessage(
@@ -267,6 +288,28 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
       if (reviewsResult.status === "fulfilled") {
         setSavedReviewSummaries(reviewsResult.value);
+        void Promise.allSettled(
+          reviewsResult.value.map((summary) => loadSavedReviewDetail(summary.id)),
+        ).then((detailResults) => {
+          if (cancelled) return;
+          const loadedDetails: SavedReviewRecord[] = [];
+          for (const detail of detailResults) {
+            if (detail.status === "fulfilled" && detail.value) {
+              loadedDetails.push(detail.value);
+              rowCountersRef.current.set(
+                detail.value.id,
+                getNextReviewRowCounter(detail.value.draftRows),
+              );
+            }
+          }
+          setSavedReviews((prev) => {
+            const byId = new Map(prev.map((item) => [item.id, item]));
+            for (const item of loadedDetails) {
+              byId.set(item.id, item);
+            }
+            return Array.from(byId.values());
+          });
+        });
       } else {
         errors.push(
           `Daftar Review: ${formatFirestoreErrorMessage(
@@ -577,12 +620,22 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     return validateOutboundAgainstWms(wmsRows, outboundRows);
   }, [wmsRows, wmsValidation, outboundRows, outboundValidation]);
 
+  const reservedPiPlanBySkuLocation = useMemo(
+    () => calculateReservedPiPlanBySkuLocation(savedReviews),
+    [savedReviews],
+  );
+
+  const effectiveWmsRows = useMemo(
+    () => applyPiPlanToWmsEntries(wmsRows, reservedPiPlanBySkuLocation),
+    [wmsRows, reservedPiPlanBySkuLocation],
+  );
+
   const stockResult = useMemo(() => {
-    if (!wmsValidation?.isValidStructure || wmsRows.length === 0) {
+    if (!wmsValidation?.isValidStructure || effectiveWmsRows.length === 0) {
       return null;
     }
-    return buildEligibleStockGroups(wmsRows.map((entry) => entry.data));
-  }, [wmsRows, wmsValidation]);
+    return buildEligibleStockGroups(effectiveWmsRows.map((entry) => entry.data));
+  }, [effectiveWmsRows, wmsValidation]);
 
   const shipments = useMemo(() => {
     if (!outboundValidation?.isValidStructure || outboundRows.length === 0) {
@@ -612,6 +665,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     <PickplanContext.Provider
       value={{
         wmsRows,
+        effectiveWmsRows,
+        reservedPiPlanBySkuLocation,
         wmsMeta,
         stockSearchQuery,
         setStockSearchQuery,
