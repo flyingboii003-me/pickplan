@@ -212,14 +212,20 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
       .filter((item) =>
         item.byShipment.some((part) => part.contactOrderNo === orderNo),
       )
-      .map((item) => ({
-        productNo: item.productNo,
-        productName:
-          stockPool.get(item.productNo)?.[0]?.productName ||
-          productNameByNo.get(item.productNo) ||
-          "Nama barang tidak tersedia",
-        shortageQty: reconciliationBySku.get(item.productNo)?.shortageQty ?? 0,
-      }));
+      .map((item) => {
+        const orderDemandQty = item.byShipment
+          .filter((part) => part.contactOrderNo === orderNo)
+          .reduce((sum, part) => sum + part.qty, 0);
+        return {
+          productNo: item.productNo,
+          productName:
+            stockPool.get(item.productNo)?.[0]?.productName ||
+            productNameByNo.get(item.productNo) ||
+            "Nama barang tidak tersedia",
+          shortageQty: reconciliationBySku.get(item.productNo)?.shortageQty ?? 0,
+          planQty: orderDemandQty,
+        };
+      });
   }
 
   if (!hasHydratedReviews || isLoadingDetail) {
@@ -277,45 +283,65 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   function handleConfirmEdit(payload: {
     contactOrderNo: string;
     productNo: string;
-    locationNo: string;
-    qty: number;
+    selections: Array<{ locationNo: string; qty: number }>;
   }): string | null {
-    if (!editor) return null;
+    if (!editor || payload.selections.length === 0) return null;
 
     if (editor.mode === "edit") {
       const targetRowId = editor.row.rowId;
-      const shouldMove = editor.row.locationNo !== payload.locationNo;
-      void persistDraftChange(() =>
-        updateReviewDraftRows(reviewId, (prev) => {
-          const moved = shouldMove
-            ? changeReviewRowLocation(
-                prev,
-                targetRowId,
-                payload.locationNo,
-                stockPool,
-              )
-            : prev;
-          return updateReviewRowQty(moved, targetRowId, payload.qty);
-        }),
-      );
+      const [first, ...rest] = payload.selections;
+      let nextRows =
+        editor.row.locationNo !== first.locationNo
+          ? changeReviewRowLocation(
+              reviewDraftRows,
+              targetRowId,
+              first.locationNo,
+              stockPool,
+            )
+          : reviewDraftRows;
+      nextRows = updateReviewRowQty(nextRows, targetRowId, first.qty);
+
+      for (const extra of rest) {
+        const added = addReviewRow(
+          nextRows,
+          {
+            rowId: nextReviewRowId(reviewId),
+            contactOrderNo: payload.contactOrderNo,
+            productNo: payload.productNo,
+            locationNo: extra.locationNo,
+            qty: extra.qty,
+          },
+          stockPool,
+          productNameByNo,
+        );
+        if (added.error) return added.error;
+        nextRows = added.rows;
+      }
+
+      void persistDraftChange(() => updateReviewDraftRows(reviewId, nextRows));
       return null;
     }
 
-    const result = addReviewRow(
-      reviewDraftRows,
-      {
-        rowId: nextReviewRowId(reviewId),
-        contactOrderNo: payload.contactOrderNo,
-        productNo: payload.productNo,
-        locationNo: payload.locationNo,
-        qty: payload.qty,
-      },
-      stockPool,
-      productNameByNo,
-    );
+    let nextRows = reviewDraftRows;
+    for (const item of payload.selections) {
+      const result = addReviewRow(
+        nextRows,
+        {
+          rowId: nextReviewRowId(reviewId),
+          contactOrderNo: payload.contactOrderNo,
+          productNo: payload.productNo,
+          locationNo: item.locationNo,
+          qty: item.qty,
+        },
+        stockPool,
+        productNameByNo,
+      );
 
-    if (result.error) return result.error;
-    void persistDraftChange(() => updateReviewDraftRows(reviewId, result.rows));
+      if (result.error) return result.error;
+      nextRows = result.rows;
+    }
+
+    void persistDraftChange(() => updateReviewDraftRows(reviewId, nextRows));
     return null;
   }
 
