@@ -52,3 +52,31 @@ export function handleFirestoreError(
   console.error("Firestore Error: ", JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+export function formatFirestoreErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  if (!raw) return fallback;
+
+  let detail = raw;
+  if (raw.startsWith('{"error":')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      detail = parsed.error || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  if (detail.toLowerCase().includes("the client is offline")) {
+    return "Tidak dapat terhubung ke Firebase Firestore (koneksi offline/terblokir). Pastikan internet aktif, lalu nonaktifkan VPN/adblocker bila ada dan coba muat ulang halaman.";
+  }
+
+  if (detail.toLowerCase().includes("missing or insufficient permissions")) {
+    return "Akses ke Firebase Firestore ditolak oleh aturan keamanan. Silakan masuk ulang atau periksa firestore.rules.";
+  }
+
+  return detail;
+}

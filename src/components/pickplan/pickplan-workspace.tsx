@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui";
+import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import {
   importOutboundFromBuffer,
@@ -103,9 +104,10 @@ export function PickplanWorkspace() {
     } catch (error) {
       setWmsStatus(null);
       setWmsSaveError(
-        error instanceof Error
-          ? error.message
-          : "Gagal menyimpan batch stok WMS baru. Stok aktif sebelumnya tetap aman.",
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal menyimpan batch stok WMS baru. Stok aktif sebelumnya tetap aman.",
+        ),
       );
     } finally {
       setWmsSaving(false);
@@ -138,9 +140,10 @@ export function PickplanWorkspace() {
     } catch (error) {
       setOutboundStatus(null);
       setOutboundSaveError(
-        error instanceof Error
-          ? error.message
-          : "Gagal menyimpan Plan Outbound ke database.",
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal menyimpan Plan Outbound ke database.",
+        ),
       );
     } finally {
       setOutboundSaving(false);

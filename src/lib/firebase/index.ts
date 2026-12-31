@@ -1,5 +1,6 @@
 export { auth, db, testConnection } from "./client";
 export {
+  formatFirestoreErrorMessage,
   handleFirestoreError,
   OperationType,
   type FirestoreErrorInfo,
