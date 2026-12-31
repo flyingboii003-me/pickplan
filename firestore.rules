@@ -192,6 +192,7 @@ service cloud.firestore {
         data.mainPairIndex <= 9 &&
         isValidStringArray(data.clusterZones, 20) &&
         data.isModified is bool &&
+        (!('reservationStatus' in data) || data.reservationStatus in ['active', 'completed', 'released']) &&
         isValidUserRef(data.createdBy) &&
         isValidUsername(data.createdByUsername) &&
         data.savedAt is timestamp &&
@@ -409,15 +410,16 @@ service cloud.firestore {
           'teamId', 'referenceCode', 'dateKey', 'sequenceNo', 'snapshotKey',
           'customerNo', 'customerName', 'selectedOrderNos', 'shipmentCount',
           'totalQty', 'locationCount', 'mainPairIndex', 'clusterZones',
-          'isModified', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
+          'isModified', 'reservationStatus', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
           'teamId', 'referenceCode', 'dateKey', 'sequenceNo', 'snapshotKey',
           'customerNo', 'customerName', 'selectedOrderNos', 'shipmentCount',
           'totalQty', 'locationCount', 'mainPairIndex', 'clusterZones',
-          'isModified', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
+          'isModified', 'reservationStatus', 'createdBy', 'createdByUsername', 'savedAt', 'updatedAt'
         ]) &&
         isValidPickingReviewSummary(incoming()) &&
+        incoming().reservationStatus == 'active' &&
         incoming().createdBy == request.auth.uid &&
         incoming().savedAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -435,7 +437,7 @@ service cloud.firestore {
         incoming().savedAt == existing().savedAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'totalQty', 'locationCount', 'isModified', 'updatedAt'
+          'totalQty', 'locationCount', 'isModified', 'reservationStatus', 'updatedAt'
         ]);
       allow delete: if isPasswordSignedIn() &&
         isValidId(reviewId) &&

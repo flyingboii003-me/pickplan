@@ -446,6 +446,11 @@
           "type": "boolean",
           "description": "Menandakan apakah draft berbeda dari rekomendasi awal."
         },
+        "reservationStatus": {
+          "type": "string",
+          "enum": ["active", "completed", "released"],
+          "description": "Status reservasi rekomendasi: active (menambah PI Plan Qty & memotong Available Qty), completed (dihilangkan dari PI Plan Qty & memotong Remain Qty + Available Qty sebelum WMS baru), released (tersinkron WMS / dilepas, tidak memotong stok)."
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,

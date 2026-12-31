@@ -9,8 +9,31 @@ export interface AllocationLike {
   sources?: readonly StockSourceDetail[];
 }
 
+export type ReservationStatusFilter = "active" | "completed" | "released";
+
 export interface ReviewWithDraftRows {
   draftRows: readonly AllocationLike[];
+  reservationStatus?: ReservationStatusFilter;
+}
+
+export function normalizeReviewReservationStatus(
+  status?: ReservationStatusFilter,
+): ReservationStatusFilter {
+  if (status === "completed") return "completed";
+  if (status === "released") return "released";
+  return "active";
+}
+
+export function isReviewReservationActive(
+  review: Pick<ReviewWithDraftRows, "reservationStatus">,
+): boolean {
+  return normalizeReviewReservationStatus(review.reservationStatus) === "active";
+}
+
+export function isReviewStockImpactActive(
+  review: Pick<ReviewWithDraftRows, "reservationStatus">,
+): boolean {
+  return normalizeReviewReservationStatus(review.reservationStatus) !== "released";
 }
 
 export function makeSkuLocationKey(productNo: string, locationNo: string): string {
@@ -62,9 +85,13 @@ function normalizeBaseQuantities(row: WmsInventoryRow): {
   return { basePiPlanQty, baseAvailableQty, baseRemainQty };
 }
 
-function applyDeductionToRow(row: WmsInventoryRow, deducted: number): WmsInventoryRow {
+function applyDeductionToRow(
+  row: WmsInventoryRow,
+  activeDeducted: number,
+  completedDeducted = 0,
+): WmsInventoryRow {
   const { basePiPlanQty, baseAvailableQty, baseRemainQty } = normalizeBaseQuantities(row);
-  if (deducted <= 0 || baseAvailableQty <= 0) {
+  if ((activeDeducted <= 0 && completedDeducted <= 0) || baseAvailableQty <= 0) {
     return {
       ...row,
       piPlanQty: basePiPlanQty,
@@ -72,16 +99,26 @@ function applyDeductionToRow(row: WmsInventoryRow, deducted: number): WmsInvento
       availableQty: baseAvailableQty,
     };
   }
-  const actualDeducted = Math.min(deducted, baseAvailableQty);
-  const effectivePiPlanQty = basePiPlanQty + actualDeducted;
+
+  // 1) Status "completed" (Selesai): barang sudah diambil fisik sebelum WMS baru diunggah,
+  //    sehingga memotong Remain Qty & Available Qty tanpa menambah PI Plan Qty.
+  const actualCompleted = Math.min(Math.max(0, completedDeducted), baseAvailableQty);
+  const remainAfterCompleted = Math.max(0, baseRemainQty - actualCompleted);
+  const availableAfterCompleted = Math.max(0, baseAvailableQty - actualCompleted);
+
+  // 2) Status "active" (Aktif): masih rencana picking,
+  //    sehingga menambah PI Plan Qty & memotong Available Qty tanpa memotong Remain Qty.
+  const actualActive = Math.min(Math.max(0, activeDeducted), availableAfterCompleted);
+  const effectivePiPlanQty = basePiPlanQty + actualActive;
   const effectiveAvailableQty = Math.min(
-    Math.max(0, baseAvailableQty - actualDeducted),
-    Math.max(0, baseRemainQty - effectivePiPlanQty),
+    Math.max(0, availableAfterCompleted - actualActive),
+    Math.max(0, remainAfterCompleted - effectivePiPlanQty),
   );
+
   return {
     ...row,
     piPlanQty: effectivePiPlanQty,
-    remainQty: baseRemainQty,
+    remainQty: remainAfterCompleted,
     availableQty: effectiveAvailableQty,
   };
 }
@@ -96,6 +133,7 @@ export function calculateReservedPiPlanBySkuLocation(
   const reserved = new Map<string, number>();
 
   for (const review of reviews) {
+    if (!isReviewReservationActive(review)) continue;
     for (const row of review.draftRows) {
       const qty = Number.isFinite(row.qty) && row.qty > 0 ? row.qty : 0;
       if (qty <= 0) continue;
@@ -141,15 +179,21 @@ export function applyPiPlanToWmsRows(
 }
 
 /**
- * Menerapkan reservasi PI Plan Qty dengan prioritas pencocokan identitas sumber
- * (Inven No → Lot No → Pallet No) untuk alokasi yang menunjuk satu lot spesifik,
- * lalu fallback ke sisa baris lain di SKU + Location No yang sama.
+ * Menerapkan dampak stok dari review tersimpan berdasarkan status:
+ * - "completed" (Selesai): memotong Remain Qty & Available Qty tanpa menambah PI Plan Qty.
+ * - "active" (Aktif): menambah PI Plan Qty & memotong Available Qty tanpa memotong Remain Qty.
+ * - "released" (Tersinkron WMS): diabaikan sepenuhnya.
+ *
+ * Prioritas pencocokan identitas sumber (Inven No → Lot No → Pallet No) dipakai untuk
+ * alokasi yang menunjuk satu lot spesifik, lalu fallback ke sisa baris lain di
+ * SKU + Location No yang sama. Baris "completed" diproses terlebih dahulu.
  */
 export function applyReviewReservationsToWmsRows(
   rows: readonly WmsInventoryRow[],
   reviews: readonly ReviewWithDraftRows[],
 ): WmsInventoryRow[] {
-  const rowDeductions = rows.map(() => 0);
+  const rowCompletedDeductions = rows.map(() => 0);
+  const rowActiveDeductions = rows.map(() => 0);
   const rowRemainingAvailable = rows.map(
     (row) => normalizeBaseQuantities(row).baseAvailableQty,
   );
@@ -162,57 +206,74 @@ export function applyReviewReservationsToWmsRows(
     else rowIndicesByKey.set(key, [index]);
   });
 
-  const genericPendingByKey = new Map<string, number>();
+  const applyPhase = (
+    targetReviews: readonly ReviewWithDraftRows[],
+    deductions: number[],
+  ) => {
+    const genericPendingByKey = new Map<string, number>();
 
-  for (const review of reviews) {
-    for (const alloc of review.draftRows) {
-      const qty = Number.isFinite(alloc.qty) && alloc.qty > 0 ? alloc.qty : 0;
-      if (qty <= 0) continue;
+    for (const review of targetReviews) {
+      for (const alloc of review.draftRows) {
+        const qty = Number.isFinite(alloc.qty) && alloc.qty > 0 ? alloc.qty : 0;
+        if (qty <= 0) continue;
 
-      const key = makeSkuLocationKey(alloc.productNo, alloc.locationNo);
-      const candidateIndices = rowIndicesByKey.get(key);
-      if (!candidateIndices || candidateIndices.length === 0) continue;
+        const key = makeSkuLocationKey(alloc.productNo, alloc.locationNo);
+        const candidateIndices = rowIndicesByKey.get(key);
+        if (!candidateIndices || candidateIndices.length === 0) continue;
 
-      let remaining = qty;
-      const singleIdentity =
-        alloc.sources && alloc.sources.length === 1
-          ? getSourceIdentity(alloc.sources[0])
-          : null;
+        let remaining = qty;
+        const singleIdentity =
+          alloc.sources && alloc.sources.length === 1
+            ? getSourceIdentity(alloc.sources[0])
+            : null;
 
-      if (singleIdentity) {
-        for (const rowIndex of candidateIndices) {
-          if (remaining <= 0) break;
-          if (!matchesSourceIdentity(rows[rowIndex], singleIdentity)) continue;
-          const take = Math.min(remaining, rowRemainingAvailable[rowIndex]);
-          if (take > 0) {
-            rowDeductions[rowIndex] += take;
-            rowRemainingAvailable[rowIndex] -= take;
-            remaining -= take;
+        if (singleIdentity) {
+          for (const rowIndex of candidateIndices) {
+            if (remaining <= 0) break;
+            if (!matchesSourceIdentity(rows[rowIndex], singleIdentity)) continue;
+            const take = Math.min(remaining, rowRemainingAvailable[rowIndex]);
+            if (take > 0) {
+              deductions[rowIndex] += take;
+              rowRemainingAvailable[rowIndex] -= take;
+              remaining -= take;
+            }
           }
         }
-      }
 
-      if (remaining > 0) {
-        genericPendingByKey.set(key, (genericPendingByKey.get(key) ?? 0) + remaining);
-      }
-    }
-  }
-
-  for (const [key, pendingQty] of genericPendingByKey.entries()) {
-    const candidateIndices = rowIndicesByKey.get(key) ?? [];
-    let remaining = pendingQty;
-    for (const rowIndex of candidateIndices) {
-      if (remaining <= 0) break;
-      const take = Math.min(remaining, rowRemainingAvailable[rowIndex]);
-      if (take > 0) {
-        rowDeductions[rowIndex] += take;
-        rowRemainingAvailable[rowIndex] -= take;
-        remaining -= take;
+        if (remaining > 0) {
+          genericPendingByKey.set(key, (genericPendingByKey.get(key) ?? 0) + remaining);
+        }
       }
     }
-  }
 
-  return rows.map((row, index) => applyDeductionToRow(row, rowDeductions[index]));
+    for (const [key, pendingQty] of genericPendingByKey.entries()) {
+      const candidateIndices = rowIndicesByKey.get(key) ?? [];
+      let remaining = pendingQty;
+      for (const rowIndex of candidateIndices) {
+        if (remaining <= 0) break;
+        const take = Math.min(remaining, rowRemainingAvailable[rowIndex]);
+        if (take > 0) {
+          deductions[rowIndex] += take;
+          rowRemainingAvailable[rowIndex] -= take;
+          remaining -= take;
+        }
+      }
+    }
+  };
+
+  const completedReviews = reviews.filter(
+    (review) => normalizeReviewReservationStatus(review.reservationStatus) === "completed",
+  );
+  const activeReviews = reviews.filter(
+    (review) => normalizeReviewReservationStatus(review.reservationStatus) === "active",
+  );
+
+  applyPhase(completedReviews, rowCompletedDeductions);
+  applyPhase(activeReviews, rowActiveDeductions);
+
+  return rows.map((row, index) =>
+    applyDeductionToRow(row, rowActiveDeductions[index], rowCompletedDeductions[index]),
+  );
 }
 
 export function applyPiPlanToWmsEntries(

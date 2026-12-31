@@ -244,3 +244,119 @@ test("resolveReviewEligibleGroups mencegah double-booking antar review tanpa mem
   // SKU-OLD tidak ada di WMS baru -> tetap dipertahankan dari snapshot lama sebagai fallback
   assert.equal(bySku.get("SKU-OLD"), 5);
 });
+
+test("review berstatus released tidak ikut mereservasi PI Plan Qty atau memotong Available Qty", () => {
+  const wmsRows: WmsInventoryRow[] = [
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      remainQty: 20,
+      piPlanQty: 0,
+      availableQty: 20,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  const reviews = [
+    {
+      reservationStatus: "released" as const,
+      draftRows: [{ productNo: "SKU-001", locationNo: "NK-01-1", qty: 12 }],
+    },
+    {
+      reservationStatus: "active" as const,
+      draftRows: [{ productNo: "SKU-001", locationNo: "NK-01-1", qty: 5 }],
+    },
+    {
+      // Tanpa field status (dokumen lama) tetap dianggap aktif demi kompatibilitas
+      draftRows: [{ productNo: "SKU-001", locationNo: "NK-01-1", qty: 3 }],
+    },
+  ];
+
+  const reserved = calculateReservedPiPlanBySkuLocation(reviews);
+  assert.equal(reserved.get("SKU-001::NK-01-1"), 8);
+
+  const effective = applyReviewReservationsToWmsRows(wmsRows, reviews);
+  assert.equal(effective[0].piPlanQty, 8);
+  assert.equal(effective[0].availableQty, 12);
+
+  const resolved = resolveReviewEligibleGroups({
+    liveWmsRows: wmsRows,
+    otherReviews: reviews,
+    snapshotGroups: [],
+  });
+  assert.equal(resolved[0].availableQty, 12);
+});
+
+test("status completed (Selesai) memotong Remain Qty dan Available Qty tanpa menambah PI Plan Qty", () => {
+  const wmsRows: WmsInventoryRow[] = [
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-001",
+      productName: "Produk A",
+      remainQty: 20,
+      piPlanQty: 0,
+      availableQty: 20,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+    {
+      locationNo: "NL-02-1",
+      productNo: "SKU-HOLD",
+      productName: "Produk Dengan Hold",
+      remainQty: 50,
+      piPlanQty: 5,
+      pwPlanQty: 10,
+      availableQty: 35,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+    },
+  ];
+
+  // SKU-001: Selesai 8, Aktif 5, Tersinkron WMS 4 -> Remain 12, PI Plan 5, Available 7
+  // SKU-HOLD: Selesai 10 -> Remain 40, PI Plan tetap 5, Available 25
+  const reviews = [
+    {
+      reservationStatus: "completed" as const,
+      draftRows: [
+        { productNo: "SKU-001", locationNo: "NK-01-1", qty: 8 },
+        { productNo: "SKU-HOLD", locationNo: "NL-02-1", qty: 10 },
+      ],
+    },
+    {
+      reservationStatus: "active" as const,
+      draftRows: [{ productNo: "SKU-001", locationNo: "NK-01-1", qty: 5 }],
+    },
+    {
+      reservationStatus: "released" as const,
+      draftRows: [{ productNo: "SKU-001", locationNo: "NK-01-1", qty: 4 }],
+    },
+  ];
+
+  // calculateReservedPiPlanBySkuLocation hanya menghitung status "active"
+  const reservedPi = calculateReservedPiPlanBySkuLocation(reviews);
+  assert.equal(reservedPi.get("SKU-001::NK-01-1"), 5);
+  assert.equal(reservedPi.has("SKU-HOLD::NL-02-1"), false);
+
+  const effective = applyReviewReservationsToWmsRows(wmsRows, reviews);
+  assert.equal(effective[0].remainQty, 12);
+  assert.equal(effective[0].piPlanQty, 5);
+  assert.equal(effective[0].availableQty, 7);
+
+  assert.equal(effective[1].remainQty, 40);
+  assert.equal(effective[1].piPlanQty, 5);
+  assert.equal(effective[1].availableQty, 25);
+
+  // Pool eligible untuk edit review lain mencerminkan sisa 7 dan 25
+  const resolved = resolveReviewEligibleGroups({
+    liveWmsRows: wmsRows,
+    otherReviews: reviews,
+    snapshotGroups: [],
+  });
+  const bySku = new Map(resolved.map((g) => [g.productNo, g.availableQty]));
+  assert.equal(bySku.get("SKU-001"), 7);
+  assert.equal(bySku.get("SKU-HOLD"), 25);
+});
+
+

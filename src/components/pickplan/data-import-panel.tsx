@@ -37,6 +37,7 @@ interface DataImportPanelProps<T> {
   statusMessage?: string | null;
   saveError?: string | null;
   isSaving?: boolean;
+  controls?: React.ReactNode;
   importFromBuffer: (buffer: ArrayBuffer) => TabularImportResult<T>;
   importFromText: (text: string) => TabularImportResult<T>;
   validateResult: (result: TabularImportResult<T>) => DatasetValidationResult;
@@ -60,6 +61,7 @@ export function DataImportPanel<T>({
   statusMessage = null,
   saveError = null,
   isSaving = false,
+  controls = null,
   importFromBuffer,
   importFromText,
   validateResult,
@@ -254,6 +256,8 @@ export function DataImportPanel<T>({
             </Button>
           </div>
         )}
+
+        {controls}
 
         {statusMessage && (
           <div

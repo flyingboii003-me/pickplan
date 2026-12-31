@@ -3,12 +3,15 @@ import type { ReviewAllocationRow, SavedReviewSnapshot } from "./review-draft";
 export const SAVED_REVIEW_STORAGE_KEY = "pickplan:saved-review:v1";
 export const SAVED_REVIEWS_STORAGE_KEY = "pickplan:saved-reviews:v2";
 
+export type ReviewReservationStatus = "active" | "completed" | "released";
+
 export interface SavedReviewRecord {
   id: string;
   referenceCode?: string;
   dateKey?: string;
   sequenceNo?: number;
   createdByUsername?: string;
+  reservationStatus?: ReviewReservationStatus;
   snapshot: SavedReviewSnapshot;
   draftRows: ReviewAllocationRow[];
   updatedAt: string;

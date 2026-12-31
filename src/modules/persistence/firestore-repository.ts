@@ -25,6 +25,7 @@ import {
   sanitizeForFirestore,
   toSafeFirestoreId,
   type ReviewAllocationRow,
+  type ReviewReservationStatus,
   type SavedReviewRecord,
   type SavedReviewSnapshot,
 } from "@/modules/picking";
@@ -72,9 +73,16 @@ export interface SavedReviewSummary {
   mainPairIndex: number;
   clusterZones: string[];
   isModified: boolean;
+  reservationStatus: ReviewReservationStatus;
   createdByUsername: string;
   savedAt: string;
   updatedAt: string;
+}
+
+function normalizeReservationStatus(value: unknown): ReviewReservationStatus {
+  if (value === "completed") return "completed";
+  if (value === "released") return "released";
+  return "active";
 }
 
 export interface OutboundUpsertSummary {
@@ -540,6 +548,7 @@ export async function loadSavedReviewSummaries(): Promise<SavedReviewSummary[]> 
             ? data.clusterZones.map(String)
             : [],
           isModified: Boolean(data.isModified),
+          reservationStatus: normalizeReservationStatus(data.reservationStatus),
           createdByUsername: String(data.createdByUsername ?? "-"),
           savedAt: timestampToIso(data.savedAt),
           updatedAt: timestampToIso(data.updatedAt),
@@ -668,6 +677,7 @@ export async function loadSavedReviewDetail(
     dateKey: String(summary.dateKey ?? ""),
     sequenceNo: Number(summary.sequenceNo ?? 1),
     createdByUsername: String(summary.createdByUsername ?? "-"),
+    reservationStatus: normalizeReservationStatus(summary.reservationStatus),
     snapshot,
     draftRows,
     updatedAt: timestampToIso(summary.updatedAt),
@@ -760,6 +770,7 @@ export async function createSavedReview(
       mainPairIndex,
       clusterZones,
       isModified,
+      reservationStatus: "active" as ReviewReservationStatus,
       createdBy: actor.uid,
       createdByUsername: actor.username,
       savedAt: serverTimestamp(),
@@ -862,6 +873,7 @@ export async function createSavedReview(
     mainPairIndex,
     clusterZones,
     isModified,
+    reservationStatus: "active",
     createdByUsername: actor.username,
     savedAt: nowIso,
     updatedAt: nowIso,
@@ -873,6 +885,7 @@ export async function createSavedReview(
     dateKey,
     sequenceNo,
     createdByUsername: actor.username,
+    reservationStatus: "active",
     snapshot: {
       ...snapshotInput,
       customerNo,
@@ -999,4 +1012,54 @@ export async function deleteSavedReviewRemote(reviewId: string): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `pickingReviews/${reviewId}`);
   }
+}
+
+export async function updateReviewReservationStatusRemote(
+  reviewId: string,
+  reservationStatus: ReviewReservationStatus,
+): Promise<{ reservationStatus: ReviewReservationStatus; updatedAt: string }> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, "pickingReviews", reviewId), {
+      reservationStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `pickingReviews/${reviewId}`);
+  }
+
+  return {
+    reservationStatus,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function releaseReviewReservationsRemote(
+  reviewIds: readonly string[],
+): Promise<{ releasedCount: number; updatedAt: string }> {
+  const uniqueIds = [...new Set(reviewIds.filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    return { releasedCount: 0, updatedAt: new Date().toISOString() };
+  }
+
+  try {
+    for (const group of chunkArray(uniqueIds, BATCH_WRITE_LIMIT)) {
+      const batch = writeBatch(db);
+      for (const reviewId of group) {
+        batch.update(doc(db, "pickingReviews", reviewId), {
+          reservationStatus: "released",
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, "pickingReviews");
+  }
+
+  return {
+    releasedCount: uniqueIds.length,
+    updatedAt: new Date().toISOString(),
+  };
 }

@@ -2,8 +2,15 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Loader2, Trash2, UploadCloud } from "lucide-react";
 import {
+  ArrowLeft,
+  ArrowRight,
+  Loader2,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -13,22 +20,47 @@ import {
 } from "@/components/ui";
 import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import type { ReviewReservationStatus } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 
 export function ReviewList() {
   const {
     savedReviewSummaries,
+    activeReservedReviewCount,
+    completedReviewCount,
     hasHydratedReviews,
     workspaceError,
     legacyLocalReviewsCount,
+    updateReviewReservationStatus,
     deleteSavedReview,
     migrateLegacyLocalReviews,
   } = usePickplan();
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isMigrating, setIsMigrating] = useState(false);
   const [migrationMessage, setMigrationMessage] = useState<string | null>(null);
+
+  async function handleChangeStatus(
+    reviewId: string,
+    nextStatus: ReviewReservationStatus,
+  ) {
+    setActionError(null);
+    setUpdatingStatusId(reviewId);
+    try {
+      await updateReviewReservationStatus(reviewId, nextStatus);
+    } catch (error) {
+      setActionError(
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal memperbarui status rekomendasi picking.",
+        ),
+      );
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  }
 
   async function handleDelete(reviewId: string) {
     setActionError(null);
@@ -165,7 +197,9 @@ export function ReviewList() {
           <div>
             <CardTitle>Daftar Rekomendasi Tersimpan</CardTitle>
             <CardDescription>
-              {savedReviewSummaries.length} rekomendasi siap ditinjau dan dicetak ke PDF.
+              {savedReviewSummaries.length} rekomendasi tersimpan ·{" "}
+              {activeReservedReviewCount} aktif · {completedReviewCount} selesai (belum
+              tersinkron WMS).
             </CardDescription>
           </div>
         </CardHeader>
@@ -181,12 +215,27 @@ export function ReviewList() {
                   <th className="px-3 py-2.5">Nama Customer</th>
                   <th className="px-3 py-2.5 text-right">Total Qty</th>
                   <th className="px-3 py-2.5 text-right">Total Shipment</th>
-                  <th className="w-40 px-3 py-2.5 text-right">Aksi</th>
+                  <th className="px-3 py-2.5 text-center">Status</th>
+                  <th className="w-64 px-3 py-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border bg-card">
                 {savedReviewSummaries.map((summary, index) => {
                   const isDeleting = deletingId === summary.id;
+                  const isUpdatingStatus = updatingStatusId === summary.id;
+                  const status = summary.reservationStatus;
+                  const badgeVariant =
+                    status === "completed"
+                      ? "success"
+                      : status === "released"
+                        ? "secondary"
+                        : "warning";
+                  const badgeLabel =
+                    status === "completed"
+                      ? "Selesai"
+                      : status === "released"
+                        ? "Tersinkron WMS"
+                        : "Aktif";
 
                   return (
                     <tr key={summary.id} className="hover:bg-muted/30">
@@ -211,8 +260,32 @@ export function ReviewList() {
                       <td className="px-3 py-3 text-right font-mono font-semibold text-foreground tabular-nums">
                         {summary.shipmentCount}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-center">
+                        <Badge variant={badgeVariant}>{badgeLabel}</Badge>
+                      </td>
                       <td className="px-3 py-2.5">
                         <div className="flex items-center justify-end gap-1.5">
+                          <div className="relative flex items-center">
+                            {isUpdatingStatus && (
+                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                            )}
+                            <select
+                              aria-label={`Ubah status ${summary.referenceCode || summary.customerName || summary.customerNo}`}
+                              value={status}
+                              disabled={isUpdatingStatus || isDeleting}
+                              onChange={(event) =>
+                                void handleChangeStatus(
+                                  summary.id,
+                                  event.target.value as ReviewReservationStatus,
+                                )
+                              }
+                              className="h-8 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+                            >
+                              <option value="active">Aktif</option>
+                              <option value="completed">Selesai</option>
+                              <option value="released">Tersinkron WMS</option>
+                            </select>
+                          </div>
                           <Link href={`/review/${summary.id}`}>
                             <Button type="button" size="sm" variant="default">
                               Review
@@ -223,7 +296,7 @@ export function ReviewList() {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            disabled={isDeleting}
+                            disabled={isDeleting || isUpdatingStatus}
                             onClick={() => void handleDelete(summary.id)}
                             aria-label={`Hapus review ${summary.referenceCode || summary.customerName || summary.customerNo}`}
                             className="h-8 w-8 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"

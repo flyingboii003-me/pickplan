@@ -58,6 +58,8 @@ export function PickplanWorkspace() {
     crossValidation,
     stockResult,
     shipments,
+    activeReservedReviewCount,
+    completedReviewCount,
     hasHydratedWorkspace,
     workspaceError,
     commitWmsImport,
@@ -67,6 +69,7 @@ export function PickplanWorkspace() {
   const [wmsSaving, setWmsSaving] = useState(false);
   const [wmsStatus, setWmsStatus] = useState<string | null>(null);
   const [wmsSaveError, setWmsSaveError] = useState<string | null>(null);
+  const [releaseOnWmsUpload, setReleaseOnWmsUpload] = useState(true);
 
   const [outboundSaving, setOutboundSaving] = useState(false);
   const [outboundStatus, setOutboundStatus] = useState<string | null>(null);
@@ -92,14 +95,19 @@ export function PickplanWorkspace() {
     setWmsSaving(true);
     setWmsStatus("Memulai unggah batch stok WMS baru...");
     try {
-      const nextMeta = await commitWmsImport(
+      const { meta: nextMeta, releasedReviewCount } = await commitWmsImport(
         rows,
         validation,
         fileName,
         (message) => setWmsStatus(message),
+        { releaseActiveReservations: releaseOnWmsUpload },
       );
+      const releaseNote =
+        releasedReviewCount > 0
+          ? ` ${releasedReviewCount} rekomendasi sebelumnya otomatis ditandai Tersinkron WMS.`
+          : "";
       setWmsStatus(
-        `Stok aktif diperbarui (${formatNumber(nextMeta.rowCount)} baris). Batch lama telah dibersihkan.`,
+        `Stok aktif diperbarui (${formatNumber(nextMeta.rowCount)} baris). Batch lama telah dibersihkan.${releaseNote}`,
       );
     } catch (error) {
       setWmsStatus(null);
@@ -191,6 +199,36 @@ export function PickplanWorkspace() {
           statusMessage={wmsStatus ?? wmsMetaNote}
           saveError={wmsSaveError}
           isSaving={wmsSaving}
+          controls={
+            activeReservedReviewCount + completedReviewCount > 0 ? (
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={releaseOnWmsUpload}
+                  onChange={(event) => setReleaseOnWmsUpload(event.target.checked)}
+                  disabled={wmsSaving}
+                  className="mt-0.5 h-3.5 w-3.5 accent-primary"
+                />
+                <span>
+                  Otomatis ubah{" "}
+                  <strong>{activeReservedReviewCount + completedReviewCount}</strong>{" "}
+                  rekomendasi (
+                  {[
+                    activeReservedReviewCount > 0
+                      ? `${activeReservedReviewCount} Aktif`
+                      : null,
+                    completedReviewCount > 0
+                      ? `${completedReviewCount} Selesai`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  ) ke status <strong>Tersinkron WMS</strong> setelah stok baru
+                  disimpan agar tidak memotong ulang.
+                </span>
+              </label>
+            ) : null
+          }
           importFromBuffer={importWmsFromBuffer}
           importFromText={importWmsFromText}
           validateResult={validateWmsImport}

@@ -30,8 +30,10 @@ import {
   loadOutboundDataset,
   loadSavedReviewDetail,
   loadSavedReviewSummaries,
+  releaseReviewReservationsRemote,
   replaceWmsDatasetAtomically,
   saveReviewDraftRows,
+  updateReviewReservationStatusRemote,
   upsertOutboundShipments,
   type OutboundUpsertSummary,
   type PersistenceActor,
@@ -45,6 +47,7 @@ import {
   isReviewDraftModified,
   readPersistedReviews,
   type ReviewAllocationRow,
+  type ReviewReservationStatus,
   type SavedReviewRecord,
   type SavedReviewSnapshot,
 } from "@/modules/picking";
@@ -89,6 +92,8 @@ interface PickplanContextValue {
   aggregatedDemand: AggregatedSkuDemand[];
   savedReviewSummaries: SavedReviewSummary[];
   savedReviews: SavedReviewRecord[];
+  activeReservedReviewCount: number;
+  completedReviewCount: number;
   hasHydratedWorkspace: boolean;
   hasHydratedReviews: boolean;
   workspaceError: string | null;
@@ -106,7 +111,8 @@ interface PickplanContextValue {
     validation: DatasetValidationResult,
     fileName: string | null,
     onProgress?: (message: string) => void,
-  ) => Promise<WmsWorkspaceMeta>;
+    options?: { releaseActiveReservations?: boolean },
+  ) => Promise<{ meta: WmsWorkspaceMeta; releasedReviewCount: number }>;
   commitOutboundImport: (
     rows: IndexedImportRow<PlanOutboundRow>[],
     validation: DatasetValidationResult,
@@ -124,6 +130,10 @@ interface PickplanContextValue {
     updater:
       | ReviewAllocationRow[]
       | ((prev: ReviewAllocationRow[]) => ReviewAllocationRow[]),
+  ) => Promise<void>;
+  updateReviewReservationStatus: (
+    reviewId: string,
+    status: ReviewReservationStatus,
   ) => Promise<void>;
   resetReviewDraft: (reviewId: string) => Promise<void>;
   deleteSavedReview: (reviewId: string) => Promise<void>;
@@ -375,7 +385,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     validation: DatasetValidationResult,
     fileName: string | null,
     onProgress?: (message: string) => void,
-  ): Promise<WmsWorkspaceMeta> {
+    options?: { releaseActiveReservations?: boolean },
+  ): Promise<{ meta: WmsWorkspaceMeta; releasedReviewCount: number }> {
     if (!validation.isValidStructure || validation.hasErrors || rows.length === 0) {
       throw new Error(
         "Data WMS Inventory masih memiliki error validasi sehingga stok aktif tidak diganti.",
@@ -391,7 +402,48 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     setWmsMeta(nextMeta);
     setWmsValidation(validation);
     setWorkspaceError(null);
-    return nextMeta;
+
+    let releasedReviewCount = 0;
+    if (options?.releaseActiveReservations) {
+      const activeIds = new Set<string>();
+      for (const summary of savedReviewSummaries) {
+        if (summary.reservationStatus !== "released") activeIds.add(summary.id);
+      }
+      for (const record of savedReviews) {
+        if (record.reservationStatus !== "released") activeIds.add(record.id);
+      }
+
+      if (activeIds.size > 0) {
+        onProgress?.("Melepas reservasi PI Plan Qty rekomendasi lama...");
+        const released = await releaseReviewReservationsRemote([...activeIds]);
+        releasedReviewCount = released.releasedCount;
+        const releasedSet = new Set(activeIds);
+        setSavedReviewSummaries((prev) =>
+          prev.map((summary) =>
+            releasedSet.has(summary.id)
+              ? {
+                  ...summary,
+                  reservationStatus: "released",
+                  updatedAt: released.updatedAt,
+                }
+              : summary,
+          ),
+        );
+        setSavedReviews((prev) =>
+          prev.map((record) =>
+            releasedSet.has(record.id)
+              ? {
+                  ...record,
+                  reservationStatus: "released",
+                  updatedAt: released.updatedAt,
+                }
+              : record,
+          ),
+        );
+      }
+    }
+
+    return { meta: nextMeta, releasedReviewCount };
   }
 
   async function commitOutboundImport(
@@ -567,6 +619,35 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     );
   }
 
+  async function updateReviewReservationStatus(
+    reviewId: string,
+    status: ReviewReservationStatus,
+  ): Promise<void> {
+    const saved = await updateReviewReservationStatusRemote(reviewId, status);
+    setSavedReviews((prev) =>
+      prev.map((record) =>
+        record.id === reviewId
+          ? {
+              ...record,
+              reservationStatus: saved.reservationStatus,
+              updatedAt: saved.updatedAt,
+            }
+          : record,
+      ),
+    );
+    setSavedReviewSummaries((prev) =>
+      prev.map((summary) =>
+        summary.id === reviewId
+          ? {
+              ...summary,
+              reservationStatus: saved.reservationStatus,
+              updatedAt: saved.updatedAt,
+            }
+          : summary,
+      ),
+    );
+  }
+
   async function deleteSavedReview(reviewId: string): Promise<void> {
     await deleteSavedReviewRemote(reviewId);
     rowCountersRef.current.delete(reviewId);
@@ -636,6 +717,24 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     return validateOutboundAgainstWms(wmsRows, outboundRows);
   }, [wmsRows, wmsValidation, outboundRows, outboundValidation]);
 
+  const activeReservedReviewCount = useMemo(
+    () =>
+      savedReviewSummaries.filter(
+        (summary) =>
+          summary.reservationStatus !== "released" &&
+          summary.reservationStatus !== "completed",
+      ).length,
+    [savedReviewSummaries],
+  );
+
+  const completedReviewCount = useMemo(
+    () =>
+      savedReviewSummaries.filter(
+        (summary) => summary.reservationStatus === "completed",
+      ).length,
+    [savedReviewSummaries],
+  );
+
   const reservedPiPlanBySkuLocation = useMemo(
     () => calculateReservedPiPlanBySkuLocation(savedReviews),
     [savedReviews],
@@ -699,6 +798,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         aggregatedDemand,
         savedReviewSummaries,
         savedReviews,
+        activeReservedReviewCount,
+        completedReviewCount,
         hasHydratedWorkspace,
         hasHydratedReviews,
         workspaceError,
@@ -714,6 +815,7 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         saveRecommendationForReview,
         ensureReviewLoaded,
         updateReviewDraftRows,
+        updateReviewReservationStatus,
         resetReviewDraft,
         deleteSavedReview,
         migrateLegacyLocalReviews,

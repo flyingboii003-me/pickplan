@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -39,6 +40,7 @@ import {
   updateReviewRowQty,
   type PrintLevelScope,
   type ReviewAllocationRow,
+  type ReviewReservationStatus,
 } from "@/modules/picking";
 import { usePickplan } from "./pickplan-provider";
 import { PickingListPrint } from "./picking-list-print";
@@ -71,6 +73,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
     hasHydratedReviews,
     ensureReviewLoaded,
     updateReviewDraftRows,
+    updateReviewReservationStatus,
     resetReviewDraft,
     nextReviewRowId,
   } = usePickplan();
@@ -83,6 +86,7 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
   const [settledReviewId, setSettledReviewId] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [saveDraftError, setSaveDraftError] = useState<string | null>(null);
 
   const record = useMemo(
@@ -379,6 +383,39 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
     }, 60);
   }
 
+  const currentReservationStatus: ReviewReservationStatus =
+    record?.reservationStatus ?? "active";
+  const statusBadgeVariant =
+    currentReservationStatus === "completed"
+      ? "success"
+      : currentReservationStatus === "released"
+        ? "secondary"
+        : "warning";
+  const statusBadgeLabel =
+    currentReservationStatus === "completed"
+      ? "Selesai (Stok Terpotong)"
+      : currentReservationStatus === "released"
+        ? "Tersinkron WMS"
+        : "Aktif (Reservasi PI Plan)";
+
+  async function handleSelectReservationStatus(nextStatus: ReviewReservationStatus) {
+    if (!record || nextStatus === currentReservationStatus) return;
+    setSaveDraftError(null);
+    setIsUpdatingStatus(true);
+    try {
+      await updateReviewReservationStatus(reviewId, nextStatus);
+    } catch (error) {
+      setSaveDraftError(
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal memperbarui status rekomendasi picking.",
+        ),
+      );
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  }
+
   return (
     <>
       <div className="space-y-6 print:hidden">
@@ -389,17 +426,69 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
               Kembali ke Daftar Review
             </Button>
           </Link>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
             {record?.referenceCode && (
               <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 font-mono font-semibold text-foreground">
                 {record.referenceCode}
               </span>
+            )}
+            <Badge variant={statusBadgeVariant}>{statusBadgeLabel}</Badge>
+            <div className="inline-flex items-center rounded-lg border border-border bg-muted p-0.5">
+              {(
+                [
+                  { value: "active", label: "Aktif" },
+                  { value: "completed", label: "Selesai" },
+                  { value: "released", label: "Tersinkron WMS" },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  disabled={isUpdatingStatus}
+                  onClick={() => void handleSelectReservationStatus(option.value)}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                    currentReservationStatus === option.value
+                      ? "bg-card text-foreground shadow-card"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {isUpdatingStatus && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
             )}
             <span>
               Disimpan {formatDateTime(savedReviewSnapshot.savedAt)}
             </span>
           </div>
         </div>
+
+        {currentReservationStatus === "completed" && (
+          <div
+            role="status"
+            className="rounded-lg border border-success/30 bg-success/10 px-4 py-2.5 text-xs text-foreground"
+          >
+            Status <strong>Selesai</strong>: jumlah karton pada rekomendasi ini
+            dihilangkan dari <strong>PI Plan Qty</strong>, tetapi tetap memotong{" "}
+            <strong>Remain Qty</strong> dan <strong>Available Qty</strong> karena barang
+            dianggap sudah diambil fisik. Saat batch WMS terbaru diunggah, ubah ke{" "}
+            <strong>Tersinkron WMS</strong> agar tidak memotong ulang.
+          </div>
+        )}
+
+        {currentReservationStatus === "released" && (
+          <div
+            role="status"
+            className="rounded-lg border border-border bg-muted/50 px-4 py-2.5 text-xs text-muted-foreground"
+          >
+            Status <strong className="text-foreground">Tersinkron WMS</strong>:
+            rekomendasi ini tidak lagi menambah{" "}
+            <strong className="text-foreground">PI Plan Qty</strong> maupun memotong stok
+            WMS aktif. Anda tetap bisa melihat atau mencetak ulang Picking List.
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-4">
           <Card>
