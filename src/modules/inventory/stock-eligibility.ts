@@ -60,6 +60,8 @@ export function buildEligibleStockGroups(rows: WmsInventoryRow[]): StockProcessi
       invenNo: row.invenNo,
       lotNo: row.lotNo,
       palletNo: row.palletNo,
+      productionDate: row.productionDate,
+      expiryDate: row.expiryDate,
       availableQty: row.availableQty,
       remark: row.remark,
     };

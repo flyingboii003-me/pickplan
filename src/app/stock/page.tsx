@@ -7,7 +7,7 @@ export default function StockPage() {
       <PageHeader
         title="Stock"
         description="Lihat seluruh stok dari data WMS Inventory yang telah diimpor."
-        breadcrumbs={[{ label: "Operasional" }, { label: "Stock" }]}
+        breadcrumbs={[{ label: "Inventory" }, { label: "Stock" }]}
       />
       <StockTable />
     </>

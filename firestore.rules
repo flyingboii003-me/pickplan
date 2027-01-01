@@ -144,6 +144,10 @@ service cloud.firestore {
         data.rowCount <= 500 &&
         isValidListPreview(data.rows, 500) &&
         data.rows.size() == data.rowCount &&
+        (!('pickingStatus' in data) || data.pickingStatus in ['pending', 'completed']) &&
+        (!('pickedAt' in data) || data.pickedAt is timestamp) &&
+        (!('pickedReviewId' in data) || isValidId(data.pickedReviewId)) &&
+        (!('pickedReviewCode' in data) || (data.pickedReviewCode is string && data.pickedReviewCode.size() >= 1 && data.pickedReviewCode.size() <= 260)) &&
         isValidUserRef(data.createdBy) &&
         isValidUserRef(data.updatedBy) &&
         isValidUsername(data.updatedByUsername) &&
@@ -367,10 +371,36 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'customerNo', 'customerName', 'skuCount', 'totalQty', 'rowCount',
-          'rows', 'updatedBy', 'updatedByUsername', 'updatedAt'
-        ]);
+        (
+          // Action 1: Upsert shipment data from Plan Outbound import
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerNo', 'customerName', 'skuCount', 'totalQty', 'rowCount',
+            'rows', 'updatedBy', 'updatedByUsername', 'updatedAt'
+          ]) ||
+          // Action 2: Mark shipment completed after saving recommendation to review
+          (
+            incoming().pickingStatus == 'completed' &&
+            incoming().pickedAt == request.time &&
+            isValidId(incoming().pickedReviewId) &&
+            exists(/databases/$(database)/documents/pickingReviews/$(incoming().pickedReviewId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pickingStatus', 'pickedAt', 'pickedReviewId', 'pickedReviewCode',
+              'updatedBy', 'updatedByUsername', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Reopen shipment if its review is deleted
+          (
+            existing().pickingStatus == 'completed' &&
+            incoming().pickingStatus == 'pending' &&
+            !('pickedAt' in incoming()) &&
+            !('pickedReviewId' in incoming()) &&
+            !('pickedReviewCode' in incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pickingStatus', 'pickedAt', 'pickedReviewId', 'pickedReviewCode',
+              'updatedBy', 'updatedByUsername', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isPasswordSignedIn() &&
         isValidId(shipmentId) &&
         existing().teamId == 'pickplan-main';

@@ -340,7 +340,7 @@ export function PickplanWorkspace() {
                 {canProceedToShipment && (
                   <Link href="/shipment">
                     <Button size="sm">
-                      Pilih Shipment
+                      Picking Plan
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Button>
                   </Link>

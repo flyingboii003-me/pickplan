@@ -30,7 +30,9 @@ import {
   loadOutboundDataset,
   loadSavedReviewDetail,
   loadSavedReviewSummaries,
+  markOutboundShipmentsCompleted,
   releaseReviewReservationsRemote,
+  reopenOutboundShipments,
   replaceWmsDatasetAtomically,
   saveReviewDraftRows,
   updateReviewReservationStatusRemote,
@@ -53,6 +55,7 @@ import {
 } from "@/modules/picking";
 import {
   aggregateShipmentDemand,
+  getShipmentDeleteAfterIso,
   groupOutboundShipments,
   validateShipmentSelection,
   type AggregatedSkuDemand,
@@ -66,6 +69,7 @@ import {
   type DatasetValidationResult,
 } from "@/modules/validation";
 import type {
+  CompletedShipmentInfo,
   PlanOutboundRow,
   ShipmentMode,
   ShipmentSummary,
@@ -85,6 +89,7 @@ interface PickplanContextValue {
   crossValidation: CrossValidationResult | null;
   stockResult: StockProcessingResult | null;
   shipments: ShipmentSummary[];
+  completedShipmentsByOrderNo: Record<string, CompletedShipmentInfo>;
   shipmentMode: ShipmentMode;
   selectedOrderNos: string[];
   selectedShipments: ShipmentSummary[];
@@ -173,6 +178,9 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   const [stockSearchQuery, setStockSearchQuery] = useState("");
   const [wmsValidation, setWmsValidation] = useState<DatasetValidationResult | null>(null);
   const [outboundRows, setOutboundRows] = useState<IndexedImportRow<PlanOutboundRow>[]>([]);
+  const [completedShipmentMeta, setCompletedShipmentMeta] = useState<
+    Record<string, CompletedShipmentInfo>
+  >({});
   const [outboundValidation, setOutboundValidation] =
     useState<DatasetValidationResult | null>(null);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
@@ -217,8 +225,9 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (outboundResult.status === "fulfilled") {
-      setOutboundRows(outboundResult.value);
-      setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value));
+      setOutboundRows(outboundResult.value.rows);
+      setCompletedShipmentMeta(outboundResult.value.completedByOrderNo);
+      setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value.rows));
     } else {
       errors.push(
         `Plan Outbound: ${formatFirestoreErrorMessage(
@@ -293,8 +302,9 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (outboundResult.status === "fulfilled") {
-        setOutboundRows(outboundResult.value);
-        setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value));
+        setOutboundRows(outboundResult.value.rows);
+        setCompletedShipmentMeta(outboundResult.value.completedByOrderNo);
+        setOutboundValidation(buildOutboundValidationFromRows(outboundResult.value.rows));
       } else {
         errors.push(
           `Plan Outbound: ${formatFirestoreErrorMessage(
@@ -456,9 +466,10 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       );
     }
     const summary = await upsertOutboundShipments(rows, requireActor());
-    const mergedRows = await loadOutboundDataset();
-    setOutboundRows(mergedRows);
-    setOutboundValidation(buildOutboundValidationFromRows(mergedRows));
+    const merged = await loadOutboundDataset();
+    setOutboundRows(merged.rows);
+    setCompletedShipmentMeta(merged.completedByOrderNo);
+    setOutboundValidation(buildOutboundValidationFromRows(merged.rows));
     setSelectedOrderNos([]);
     setWorkspaceError(null);
     return summary;
@@ -466,9 +477,10 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
   async function removeOutboundShipment(contactOrderNo: string): Promise<void> {
     await deleteOutboundShipment(contactOrderNo);
-    const mergedRows = await loadOutboundDataset();
-    setOutboundRows(mergedRows);
-    setOutboundValidation(buildOutboundValidationFromRows(mergedRows));
+    const merged = await loadOutboundDataset();
+    setOutboundRows(merged.rows);
+    setCompletedShipmentMeta(merged.completedByOrderNo);
+    setOutboundValidation(buildOutboundValidationFromRows(merged.rows));
     setSelectedOrderNos((prev) => prev.filter((item) => item !== contactOrderNo));
   }
 
@@ -479,7 +491,16 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  function isOrderCompleted(contactOrderNo: string): boolean {
+    if (completedShipmentMeta[contactOrderNo]) return true;
+    return savedReviewSummaries.some((summary) =>
+      summary.selectedOrderNos.some((orderNo) => orderNo.trim() === contactOrderNo),
+    );
+  }
+
   function toggleOrderNo(contactOrderNo: string) {
+    if (isOrderCompleted(contactOrderNo)) return;
+
     if (shipmentMode === "single") {
       setSelectedOrderNos((prev) =>
         prev.includes(contactOrderNo) ? [] : [contactOrderNo],
@@ -487,11 +508,12 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    setSelectedOrderNos((prev) =>
-      prev.includes(contactOrderNo)
-        ? prev.filter((item) => item !== contactOrderNo)
-        : [...prev, contactOrderNo],
-    );
+    setSelectedOrderNos((prev) => {
+      const selectablePrev = prev.filter((item) => !isOrderCompleted(item));
+      return selectablePrev.includes(contactOrderNo)
+        ? selectablePrev.filter((item) => item !== contactOrderNo)
+        : [...selectablePrev, contactOrderNo];
+    });
   }
 
   function clearSelectedShipments() {
@@ -506,13 +528,28 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     );
     if (existing) return existing;
 
+    const currentActor = requireActor();
     const { summary, record } = await createSavedReview(
       snapshotInput,
-      requireActor(),
+      currentActor,
     );
     rowCountersRef.current.set(record.id, record.draftRows.length);
     setSavedReviewSummaries((prev) => [summary, ...prev]);
     setSavedReviews((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+
+    try {
+      const marked = await markOutboundShipmentsCompleted(
+        snapshotInput.selectedOrderNos,
+        { reviewId: summary.id, referenceCode: summary.referenceCode },
+        currentActor,
+      );
+      if (Object.keys(marked).length > 0) {
+        setCompletedShipmentMeta((prev) => ({ ...prev, ...marked }));
+      }
+    } catch (markError) {
+      console.warn("Gagal menandai status selesai pada shipment:", markError);
+    }
+
     return summary;
   }
 
@@ -649,10 +686,36 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function deleteSavedReview(reviewId: string): Promise<void> {
+    const targetSummary = savedReviewSummaries.find((summary) => summary.id === reviewId);
+    const targetRecord = savedReviews.find((record) => record.id === reviewId);
+    const targetOrders =
+      targetSummary?.selectedOrderNos ?? targetRecord?.snapshot.selectedOrderNos ?? [];
+    const remainingOrders = new Set<string>();
+    for (const summary of savedReviewSummaries) {
+      if (summary.id === reviewId) continue;
+      for (const orderNo of summary.selectedOrderNos) remainingOrders.add(orderNo);
+    }
+
     await deleteSavedReviewRemote(reviewId);
     rowCountersRef.current.delete(reviewId);
     setSavedReviews((prev) => prev.filter((record) => record.id !== reviewId));
     setSavedReviewSummaries((prev) => prev.filter((summary) => summary.id !== reviewId));
+
+    const ordersToReopen = targetOrders.filter((orderNo) => !remainingOrders.has(orderNo));
+    if (ordersToReopen.length > 0 && actor) {
+      try {
+        const reopened = await reopenOutboundShipments(ordersToReopen, actor);
+        if (reopened.length > 0) {
+          setCompletedShipmentMeta((prev) => {
+            const next = { ...prev };
+            for (const orderNo of reopened) delete next[orderNo];
+            return next;
+          });
+        }
+      } catch (reopenError) {
+        console.warn("Gagal membuka kembali status shipment:", reopenError);
+      }
+    }
   }
 
   async function migrateLegacyLocalReviews(): Promise<number> {
@@ -759,6 +822,25 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     return groupOutboundShipments(outboundRows.map((entry) => entry.data));
   }, [outboundRows, outboundValidation]);
 
+  const completedShipmentsByOrderNo = useMemo(() => {
+    const merged: Record<string, CompletedShipmentInfo> = { ...completedShipmentMeta };
+    const existingOrderNos = new Set(shipments.map((item) => item.contactOrderNo));
+    for (const summary of savedReviewSummaries) {
+      for (const rawOrderNo of summary.selectedOrderNos) {
+        const orderNo = rawOrderNo.trim();
+        if (!orderNo || !existingOrderNos.has(orderNo) || merged[orderNo]) continue;
+        merged[orderNo] = {
+          contactOrderNo: orderNo,
+          pickedAt: summary.savedAt,
+          deleteAfter: getShipmentDeleteAfterIso(summary.savedAt),
+          reviewId: summary.id,
+          referenceCode: summary.referenceCode,
+        };
+      }
+    }
+    return merged;
+  }, [completedShipmentMeta, shipments, savedReviewSummaries]);
+
   const selectedShipments = useMemo(() => {
     const selectedSet = new Set(selectedOrderNos);
     return shipments.filter((shipment) => selectedSet.has(shipment.contactOrderNo));
@@ -791,6 +873,7 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         crossValidation,
         stockResult,
         shipments,
+        completedShipmentsByOrderNo,
         shipmentMode,
         selectedOrderNos,
         selectedShipments,

@@ -3,6 +3,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -13,6 +14,7 @@ import {
   Timestamp,
   where,
   writeBatch,
+  type DocumentReference,
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "@/lib/firebase";
 import type { IndexedImportRow } from "@/modules/import";
@@ -29,8 +31,13 @@ import {
   type SavedReviewRecord,
   type SavedReviewSnapshot,
 } from "@/modules/picking";
-import { groupOutboundShipments } from "@/modules/shipment";
+import {
+  getShipmentDeleteAfterIso,
+  groupOutboundShipments,
+  isCompletedShipmentExpired,
+} from "@/modules/shipment";
 import type {
+  CompletedShipmentInfo,
   EligibleStockGroup,
   PickingAllocation,
   PlanOutboundRow,
@@ -363,7 +370,24 @@ export async function replaceWmsDatasetAtomically(
   };
 }
 
-export async function loadOutboundDataset(): Promise<IndexedImportRow<PlanOutboundRow>[]> {
+export interface LoadedOutboundDataset {
+  rows: IndexedImportRow<PlanOutboundRow>[];
+  completedByOrderNo: Record<string, CompletedShipmentInfo>;
+  purgedOrderNos: string[];
+}
+
+function optionalTimestampToIso(value: unknown): string | null {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return null;
+}
+
+export async function loadOutboundDataset(): Promise<LoadedOutboundDataset> {
   try {
     const q = query(
       collection(db, "outboundShipments"),
@@ -372,19 +396,75 @@ export async function loadOutboundDataset(): Promise<IndexedImportRow<PlanOutbou
     );
     const snap = await getDocs(q);
     const rows: IndexedImportRow<PlanOutboundRow>[] = [];
+    const completedByOrderNo: Record<string, CompletedShipmentInfo> = {};
+    const expiredRefs: DocumentReference[] = [];
+    const purgedOrderNos: string[] = [];
+    const nowMs = Date.now();
+
     for (const shipmentDoc of snap.docs) {
-      const shipmentRows = shipmentDoc.data().rows;
+      const data = shipmentDoc.data();
+      const contactOrderNo = String(data.contactOrderNo ?? "").trim();
+      const pickedAtIso =
+        data.pickingStatus === "completed"
+          ? optionalTimestampToIso(data.pickedAt)
+          : null;
+
+      if (pickedAtIso && isCompletedShipmentExpired(pickedAtIso, nowMs)) {
+        expiredRefs.push(shipmentDoc.ref);
+        if (contactOrderNo) purgedOrderNos.push(contactOrderNo);
+        continue;
+      }
+
+      if (contactOrderNo && pickedAtIso) {
+        completedByOrderNo[contactOrderNo] = {
+          contactOrderNo,
+          pickedAt: pickedAtIso,
+          deleteAfter: getShipmentDeleteAfterIso(pickedAtIso),
+          reviewId:
+            typeof data.pickedReviewId === "string" && data.pickedReviewId
+              ? data.pickedReviewId
+              : undefined,
+          referenceCode:
+            typeof data.pickedReviewCode === "string" && data.pickedReviewCode
+              ? data.pickedReviewCode
+              : undefined,
+        };
+      }
+
+      const shipmentRows = data.rows;
       if (Array.isArray(shipmentRows)) {
         for (const entry of shipmentRows) {
           rows.push(entry as IndexedImportRow<PlanOutboundRow>);
         }
       }
     }
-    return rows.map((entry, idx) => ({
-      rowNumber: idx + 2,
-      data: entry.data,
-      raw: entry.raw ?? {},
-    }));
+
+    if (expiredRefs.length > 0) {
+      for (const group of chunkArray(expiredRefs, BATCH_WRITE_LIMIT)) {
+        try {
+          const deleteBatch = writeBatch(db);
+          for (const ref of group) {
+            deleteBatch.delete(ref);
+          }
+          await deleteBatch.commit();
+        } catch (cleanupError) {
+          console.warn(
+            "Gagal menghapus otomatis shipment selesai (>3 hari):",
+            cleanupError,
+          );
+        }
+      }
+    }
+
+    return {
+      rows: rows.map((entry, idx) => ({
+        rowNumber: idx + 2,
+        data: entry.data,
+        raw: entry.raw ?? {},
+      })),
+      completedByOrderNo,
+      purgedOrderNos,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, "outboundShipments");
   }
@@ -516,6 +596,99 @@ export async function deleteOutboundShipment(contactOrderNo: string): Promise<vo
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `outboundShipments/${docId}`);
   }
+}
+
+export async function markOutboundShipmentsCompleted(
+  orderNos: readonly string[],
+  reviewInfo: { reviewId: string; referenceCode: string },
+  actor: PersistenceActor,
+): Promise<Record<string, CompletedShipmentInfo>> {
+  const uniqueOrders = [...new Set(orderNos.map((item) => item.trim()).filter(Boolean))];
+  if (uniqueOrders.length === 0) return {};
+
+  const nowIso = new Date().toISOString();
+  const deleteAfterIso = getShipmentDeleteAfterIso(nowIso);
+  const referenceCode = cleanLimitedText(reviewInfo.referenceCode, reviewInfo.reviewId, 260);
+  const updated: Record<string, CompletedShipmentInfo> = {};
+
+  try {
+    const existingEntries: Array<{ contactOrderNo: string; docId: string }> = [];
+    for (const contactOrderNo of uniqueOrders) {
+      const docId = toSafeFirestoreId(contactOrderNo, "shipment");
+      const snap = await getDoc(doc(db, "outboundShipments", docId));
+      if (snap.exists()) {
+        existingEntries.push({ contactOrderNo, docId });
+      }
+    }
+
+    for (const group of chunkArray(existingEntries, BATCH_WRITE_LIMIT)) {
+      const batch = writeBatch(db);
+      for (const entry of group) {
+        batch.update(doc(db, "outboundShipments", entry.docId), {
+          pickingStatus: "completed",
+          pickedAt: serverTimestamp(),
+          pickedReviewId: reviewInfo.reviewId,
+          pickedReviewCode: referenceCode,
+          updatedBy: actor.uid,
+          updatedByUsername: actor.username,
+          updatedAt: serverTimestamp(),
+        });
+        updated[entry.contactOrderNo] = {
+          contactOrderNo: entry.contactOrderNo,
+          pickedAt: nowIso,
+          deleteAfter: deleteAfterIso,
+          reviewId: reviewInfo.reviewId,
+          referenceCode,
+        };
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, "outboundShipments");
+  }
+
+  return updated;
+}
+
+export async function reopenOutboundShipments(
+  orderNos: readonly string[],
+  actor: PersistenceActor,
+): Promise<string[]> {
+  const uniqueOrders = [...new Set(orderNos.map((item) => item.trim()).filter(Boolean))];
+  if (uniqueOrders.length === 0) return [];
+
+  const reopened: string[] = [];
+  try {
+    const completedEntries: Array<{ contactOrderNo: string; docId: string }> = [];
+    for (const contactOrderNo of uniqueOrders) {
+      const docId = toSafeFirestoreId(contactOrderNo, "shipment");
+      const snap = await getDoc(doc(db, "outboundShipments", docId));
+      if (snap.exists() && snap.data().pickingStatus === "completed") {
+        completedEntries.push({ contactOrderNo, docId });
+      }
+    }
+
+    for (const group of chunkArray(completedEntries, BATCH_WRITE_LIMIT)) {
+      const batch = writeBatch(db);
+      for (const entry of group) {
+        batch.update(doc(db, "outboundShipments", entry.docId), {
+          pickingStatus: "pending",
+          pickedAt: deleteField(),
+          pickedReviewId: deleteField(),
+          pickedReviewCode: deleteField(),
+          updatedBy: actor.uid,
+          updatedByUsername: actor.username,
+          updatedAt: serverTimestamp(),
+        });
+        reopened.push(entry.contactOrderNo);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, "outboundShipments");
+  }
+
+  return reopened;
 }
 
 export async function loadSavedReviewSummaries(): Promise<SavedReviewSummary[]> {

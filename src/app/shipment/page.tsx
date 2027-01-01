@@ -5,9 +5,9 @@ export default function ShipmentPage() {
   return (
     <>
       <PageHeader
-        title="Pilih Shipment"
+        title="Picking Plan"
         description="Tentukan single-shipment atau multi-shipment untuk diproses."
-        breadcrumbs={[{ label: "Operasional" }, { label: "Pilih Shipment" }]}
+        breadcrumbs={[{ label: "Outbound Process" }, { label: "Picking Plan" }]}
       />
       <ShipmentSelector />
     </>

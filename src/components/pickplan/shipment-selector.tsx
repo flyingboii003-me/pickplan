@@ -20,6 +20,7 @@ import {
   type GlobalExactPickingProgress,
   type GlobalExactPickingResult,
 } from "@/modules/picking";
+import { formatShipmentRetentionCountdown } from "@/modules/shipment";
 import { usePickplan } from "./pickplan-provider";
 import { RecommendationPanel } from "./recommendation-panel";
 
@@ -28,6 +29,7 @@ export function ShipmentSelector() {
     wmsRows,
     wmsValidation,
     shipments,
+    completedShipmentsByOrderNo,
     stockResult,
     shipmentMode,
     selectedOrderNos,
@@ -236,6 +238,24 @@ export function ShipmentSelector() {
     }
   }
 
+  const completedShipmentCount = useMemo(
+    () =>
+      shipments.filter((shipment) =>
+        Boolean(completedShipmentsByOrderNo[shipment.contactOrderNo]),
+      ).length,
+    [shipments, completedShipmentsByOrderNo],
+  );
+
+  const pendingShipmentCount = Math.max(0, shipments.length - completedShipmentCount);
+
+  const hasCompletedSelectedShipment = useMemo(
+    () =>
+      selectedShipments.some((shipment) =>
+        Boolean(completedShipmentsByOrderNo[shipment.contactOrderNo]),
+      ),
+    [selectedShipments, completedShipmentsByOrderNo],
+  );
+
   const filteredShipments = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return shipments;
@@ -344,10 +364,14 @@ export function ShipmentSelector() {
         <Card>
           <CardHeader>
             <CardDescription className="font-medium">Shipment Tersedia</CardDescription>
-            <CardTitle className="text-xl font-bold tabular-nums">{shipments.length}</CardTitle>
+            <CardTitle className="text-xl font-bold tabular-nums">
+              {pendingShipmentCount}
+            </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">
-            {selectedShipments.length} shipment dipilih
+            {completedShipmentCount > 0
+              ? `${selectedShipments.length} dipilih · ${completedShipmentCount} selesai`
+              : `${selectedShipments.length} shipment dipilih`}
           </CardContent>
         </Card>
 
@@ -435,27 +459,45 @@ export function ShipmentSelector() {
                   <th className="px-3 py-2">Customer Name</th>
                   <th className="px-3 py-2 text-right">SKU</th>
                   <th className="px-3 py-2 text-right">Total Karton</th>
+                  <th className="px-3 py-2">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border bg-card">
                 {filteredShipments.map((shipment) => {
-                  const isSelected = selectedOrderNos.includes(shipment.contactOrderNo);
+                  const completedInfo = completedShipmentsByOrderNo[shipment.contactOrderNo];
+                  const isCompleted = Boolean(completedInfo);
+                  const isSelected =
+                    !isCompleted && selectedOrderNos.includes(shipment.contactOrderNo);
                   return (
                     <tr
                       key={shipment.contactOrderNo}
-                      onClick={() => toggleOrderNo(shipment.contactOrderNo)}
-                      className={`cursor-pointer hover:bg-muted/30 ${
-                        isSelected ? "bg-primary/5" : ""
-                      }`}
+                      aria-disabled={isCompleted || undefined}
+                      onClick={
+                        isCompleted ? undefined : () => toggleOrderNo(shipment.contactOrderNo)
+                      }
+                      className={
+                        isCompleted
+                          ? "cursor-not-allowed bg-muted/40 opacity-65"
+                          : `cursor-pointer hover:bg-muted/30 ${
+                              isSelected ? "bg-primary/5" : ""
+                            }`
+                      }
                     >
                       <td className="px-3 py-2">
                         <input
                           type={shipmentMode === "single" ? "radio" : "checkbox"}
                           name="selected-shipment"
                           checked={isSelected}
-                          onChange={() => toggleOrderNo(shipment.contactOrderNo)}
+                          disabled={isCompleted}
+                          onChange={() => {
+                            if (!isCompleted) toggleOrderNo(shipment.contactOrderNo);
+                          }}
                           onClick={(event) => event.stopPropagation()}
-                          aria-label={`Pilih ${shipment.contactOrderNo}`}
+                          aria-label={
+                            isCompleted
+                              ? `${shipment.contactOrderNo} sudah selesai`
+                              : `Pilih ${shipment.contactOrderNo}`
+                          }
                         />
                       </td>
                       <td className="px-3 py-2 font-mono font-medium">
@@ -465,6 +507,18 @@ export function ShipmentSelector() {
                       <td className="px-3 py-2">{shipment.customerName}</td>
                       <td className="px-3 py-2 text-right font-mono">{shipment.skuCount}</td>
                       <td className="px-3 py-2 text-right font-mono">{shipment.totalQty}</td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {completedInfo ? (
+                          <div className="flex flex-col items-start gap-0.5">
+                            <Badge variant="success">Selesai</Badge>
+                            <span className="text-2xs text-muted-foreground tabular-nums">
+                              {formatShipmentRetentionCountdown(completedInfo.deleteAfter)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-2xs text-muted-foreground">Belum Dipick</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -484,14 +538,27 @@ export function ShipmentSelector() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={hasWmsErrors ? "destructive" : "success"}>
-                {hasWmsErrors ? "Data WMS Perlu Diperbaiki" : "Siap untuk Optimasi"}
+              <Badge
+                variant={
+                  hasCompletedSelectedShipment
+                    ? "success"
+                    : hasWmsErrors
+                      ? "destructive"
+                      : "success"
+                }
+              >
+                {hasCompletedSelectedShipment
+                  ? "Sudah Disimpan ke Review"
+                  : hasWmsErrors
+                    ? "Data WMS Perlu Diperbaiki"
+                    : "Siap untuk Optimasi"}
               </Badge>
               <Button
                 type="button"
                 size="sm"
                 onClick={generateRecommendation}
                 disabled={
+                  hasCompletedSelectedShipment ||
                   hasWmsErrors ||
                   !stockResult ||
                   stockResult.eligibleGroups.length === 0 ||
@@ -500,7 +567,9 @@ export function ShipmentSelector() {
               >
                 {isGeneratingRecommendation
                   ? "Menghitung Rekomendasi..."
-                  : "Buat Rekomendasi Picking"}
+                  : hasCompletedSelectedShipment
+                    ? "Sudah Selesai"
+                    : "Buat Rekomendasi Picking"}
               </Button>
             </div>
           </CardHeader>
@@ -585,7 +654,7 @@ export function ShipmentSelector() {
           </div>
           <Link href={`/review/${saveSuccessNotice.id}`}>
             <Button type="button" size="sm" variant="outline">
-              Buka Review &amp; PDF
+              Buka Review Picking
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>
           </Link>

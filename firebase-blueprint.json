@@ -296,6 +296,29 @@
             "required": ["rowNumber", "data"]
           }
         },
+        "pickingStatus": {
+          "type": "string",
+          "enum": ["pending", "completed"],
+          "description": "Status picking shipment: completed bila rekomendasi sudah disimpan ke Review."
+        },
+        "pickedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server ketika shipment ditandai selesai (retensi 3 hari sebelum dihapus)."
+        },
+        "pickedReviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen pickingReviews yang menandai shipment selesai."
+        },
+        "pickedReviewCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "description": "Kode referensi rekomendasi picking terkait."
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,

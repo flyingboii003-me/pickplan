@@ -4,7 +4,11 @@ import { buildEligibleStockGroups } from "../src/modules/inventory/index";
 import { parseLocationNo } from "../src/modules/validation/index";
 import {
   aggregateShipmentDemand,
+  COMPLETED_SHIPMENT_RETENTION_MS,
+  formatShipmentRetentionCountdown,
+  getShipmentDeleteAfterIso,
   groupOutboundShipments,
+  isCompletedShipmentExpired,
   validateShipmentSelection,
 } from "../src/modules/shipment/index";
 import type { PlanOutboundRow, WmsInventoryRow } from "../src/types";
@@ -282,4 +286,49 @@ test("stok pada setiap nomor lokasi staging dikelompokkan terpisah", () => {
     ],
   );
   assert.equal(result.invalidLocationRowCount, 0);
+});
+
+test("buildEligibleStockGroups mempertahankan productionDate dan expiryDate pada source detail", () => {
+  const rows: WmsInventoryRow[] = [
+    {
+      locationNo: "NK-01-1",
+      productNo: "SKU-DATE-1",
+      productName: "Produk Tanggal",
+      availableQty: 10,
+      productGrade: "(200) Finished Goods",
+      productState: "Normal",
+      invenNo: "INV-10",
+      lotNo: "LOT-10",
+      palletNo: "PLT-10",
+      productionDate: "2026-10-01",
+      expiryDate: "2027-10-01",
+    },
+  ];
+
+  const result = buildEligibleStockGroups(rows);
+  assert.equal(result.eligibleGroups.length, 1);
+  assert.equal(result.eligibleGroups[0].sources[0].productionDate, "2026-10-01");
+  assert.equal(result.eligibleGroups[0].sources[0].expiryDate, "2027-10-01");
+});
+
+test("helper retensi shipment selesai menghitung batas 3 hari dan format hitung mundur", () => {
+  const pickedAtIso = "2027-01-01T00:00:00.000Z";
+  const pickedMs = Date.parse(pickedAtIso);
+  const deleteAfterIso = getShipmentDeleteAfterIso(pickedAtIso);
+
+  assert.equal(Date.parse(deleteAfterIso), pickedMs + COMPLETED_SHIPMENT_RETENTION_MS);
+  assert.equal(isCompletedShipmentExpired(pickedAtIso, pickedMs + 2 * 24 * 60 * 60 * 1000), false);
+  assert.equal(isCompletedShipmentExpired(pickedAtIso, pickedMs + 3 * 24 * 60 * 60 * 1000), true);
+  assert.equal(
+    formatShipmentRetentionCountdown(deleteAfterIso, pickedMs + 1 * 24 * 60 * 60 * 1000),
+    "Hapus dlm 2 hari",
+  );
+  assert.equal(
+    formatShipmentRetentionCountdown(deleteAfterIso, pickedMs + 2 * 24 * 60 * 60 * 1000 + 30 * 60_000),
+    "Hapus dlm 23 jam",
+  );
+  assert.equal(
+    formatShipmentRetentionCountdown(deleteAfterIso, pickedMs + 3 * 24 * 60 * 60 * 1000),
+    "Segera dihapus",
+  );
 });

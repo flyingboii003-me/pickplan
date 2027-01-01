@@ -135,3 +135,45 @@ export function aggregateShipmentDemand(
 
   return Array.from(demandMap.values());
 }
+
+export const COMPLETED_SHIPMENT_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function getShipmentDeleteAfterIso(pickedAtIso: string): string {
+  const pickedMs = Date.parse(pickedAtIso);
+  const baseMs = Number.isFinite(pickedMs) ? pickedMs : Date.now();
+  return new Date(baseMs + COMPLETED_SHIPMENT_RETENTION_MS).toISOString();
+}
+
+export function isCompletedShipmentExpired(
+  pickedAtIso: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const pickedMs = Date.parse(pickedAtIso);
+  if (!Number.isFinite(pickedMs)) return false;
+  return nowMs - pickedMs >= COMPLETED_SHIPMENT_RETENTION_MS;
+}
+
+export function formatShipmentRetentionCountdown(
+  deleteAfterIso: string,
+  nowMs: number = Date.now(),
+): string {
+  const deleteMs = Date.parse(deleteAfterIso);
+  if (!Number.isFinite(deleteMs)) return "Hapus otomatis 3 hari";
+  const remainingMs = deleteMs - nowMs;
+  if (remainingMs <= 0) return "Segera dihapus";
+
+  const totalMinutes = Math.ceil(remainingMs / 60_000);
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (days >= 1) {
+    return hours > 0
+      ? `Hapus dlm ${days} hari ${hours} jam`
+      : `Hapus dlm ${days} hari`;
+  }
+  if (hours >= 1) {
+    return `Hapus dlm ${hours} jam`;
+  }
+  return `Hapus dlm ${Math.max(1, minutes)} menit`;
+}

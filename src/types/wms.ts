@@ -34,6 +34,8 @@ export interface StockSourceDetail {
   invenNo?: string;
   lotNo?: string;
   palletNo?: string;
+  productionDate?: string;
+  expiryDate?: string;
   availableQty: number;
   remark?: string;
 }

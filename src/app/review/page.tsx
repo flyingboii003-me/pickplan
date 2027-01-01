@@ -5,9 +5,9 @@ export default function ReviewPage() {
   return (
     <>
       <PageHeader
-        title="Review & PDF"
+        title="Review Picking"
         description="Pilih hasil rekomendasi picking yang sudah disimpan untuk ditinjau dan dicetak ke PDF."
-        breadcrumbs={[{ label: "Operasional" }, { label: "Review & PDF" }]}
+        breadcrumbs={[{ label: "Outbound Process" }, { label: "Review Picking" }]}
       />
       <ReviewList />
     </>

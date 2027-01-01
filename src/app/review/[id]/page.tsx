@@ -14,11 +14,11 @@ export default async function ReviewDetailPage({
     <>
       <div className="print:hidden">
         <PageHeader
-          title="Review & PDF"
+          title="Review Picking"
           description="Tinjau dan sesuaikan lokasi serta qty sebelum mencetak Picking List PDF."
           breadcrumbs={[
-            { label: "Operasional" },
-            { label: "Review & PDF" },
+            { label: "Outbound Process" },
+            { label: "Review Picking" },
             { label: "Detail" },
           ]}
         />

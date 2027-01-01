@@ -7,7 +7,7 @@ export default function HomePage() {
       <PageHeader
         title="Impor & Validasi"
         description="Masukkan data WMS Inventory dan Plan Outbound untuk divalidasi."
-        breadcrumbs={[{ label: "Operasional" }, { label: "Impor & Validasi" }]}
+        breadcrumbs={[{ label: "Data Support" }, { label: "Impor & Validasi" }]}
       />
       <PickplanWorkspace />
     </>

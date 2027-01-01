@@ -19,25 +19,35 @@ export interface NavGroup {
 
 export const navigation: NavGroup[] = [
   {
-    label: "Operasional",
+    label: "Data Support",
     items: [
       {
         title: "Impor & Validasi",
         href: "/",
         icon: FileSpreadsheet,
       },
+    ],
+  },
+  {
+    label: "Inventory",
+    items: [
       {
         title: "Stock",
         href: "/stock",
         icon: Package,
       },
+    ],
+  },
+  {
+    label: "Outbound Process",
+    items: [
       {
-        title: "Pilih Shipment",
+        title: "Picking Plan",
         href: "/shipment",
         icon: ListChecks,
       },
       {
-        title: "Review & PDF",
+        title: "Review Picking",
         href: "/review",
         icon: ClipboardCheck,
       },

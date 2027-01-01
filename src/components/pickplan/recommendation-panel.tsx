@@ -66,7 +66,7 @@ export function RecommendationPanel({
                 <Badge variant="success">Tersimpan</Badge>
                 <Link href={`/review/${savedRecord.id}`}>
                   <Button type="button" size="sm" variant="outline">
-                    Buka Review &amp; PDF
+                    Buka Review Picking
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
                 </Link>

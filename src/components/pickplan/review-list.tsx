@@ -168,7 +168,7 @@ export function ReviewList() {
           <CardHeader>
             <CardTitle>Belum Ada Rekomendasi Tersimpan</CardTitle>
             <CardDescription>
-              Buat rekomendasi picking di halaman Pilih Shipment lalu tekan{" "}
+              Buat rekomendasi picking di halaman Picking Plan lalu tekan{" "}
               <strong className="font-semibold text-foreground">
                 Simpan untuk Review
               </strong>{" "}
@@ -179,7 +179,7 @@ export function ReviewList() {
             <Link href="/shipment">
               <Button variant="outline" size="sm">
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Ke Pilih Shipment
+                Ke Picking Plan
               </Button>
             </Link>
           </CardContent>

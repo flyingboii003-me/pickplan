@@ -44,7 +44,7 @@ interface AllocationEditorModalProps {
 
 function getSourceFieldSummary(
   option: EligibleLocationOption,
-  field: "lotNo" | "invenNo" | "palletNo",
+  field: "lotNo" | "invenNo" | "palletNo" | "productionDate" | "expiryDate",
 ): string {
   const values = [
     ...new Set(
@@ -646,7 +646,12 @@ export function AllocationEditorModal({
                         <th className="bg-primary/15 px-2.5 py-2 text-right text-primary">
                           Pick Qty
                         </th>
-                        <th className="px-2.5 py-2">Lot No</th>
+                        <th className="whitespace-nowrap px-2.5 py-2">
+                          Production Date
+                        </th>
+                        <th className="whitespace-nowrap px-2.5 py-2">
+                          Expiry Date
+                        </th>
                         <th className="px-2.5 py-2">Inven No</th>
                         <th className="px-2.5 py-2">Pallet No</th>
                         <th className="px-2.5 py-2">Product Grade</th>
@@ -765,7 +770,10 @@ export function AllocationEditorModal({
                               )}
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
-                              {getSourceFieldSummary(option, "lotNo")}
+                              {getSourceFieldSummary(option, "productionDate")}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                              {getSourceFieldSummary(option, "expiryDate")}
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
                               {getSourceFieldSummary(option, "invenNo")}

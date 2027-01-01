@@ -28,3 +28,13 @@ export interface ShipmentSummary {
   totalQty: number;
   items: ShipmentItemDemand[];
 }
+
+export type OutboundShipmentPickingStatus = "pending" | "completed";
+
+export interface CompletedShipmentInfo {
+  contactOrderNo: string;
+  pickedAt: string;
+  deleteAfter: string;
+  reviewId?: string;
+  referenceCode?: string;
+}
