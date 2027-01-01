@@ -257,7 +257,17 @@ export function StockTable() {
                         <td className="whitespace-nowrap px-3 py-3 font-medium text-foreground">{row.productNo}</td>
                         <td className="min-w-56 px-3 py-3 text-foreground">{row.productName}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">{formatQuantity(row.availableQty)}</td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-destructive">{formatQuantity(row.piPlanQty)}</td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums ${
+                            typeof row.piPlanQty === "number" &&
+                            Number.isFinite(row.piPlanQty) &&
+                            row.piPlanQty > 0
+                              ? "font-bold text-destructive"
+                              : "text-foreground"
+                          }`}
+                        >
+                          {formatQuantity(row.piPlanQty)}
+                        </td>
                         <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">{formatQuantity(row.remainQty)}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-center">
                           <Button type="button" variant="outline" size="sm" onClick={() => setSelectedRow(row)}>
@@ -365,9 +375,14 @@ export function StockTable() {
                   </p>
                   <p
                     className={`mt-1 break-words text-sm ${
-                      field.key === "piPlanQty"
+                      field.key === "piPlanQty" &&
+                      typeof selectedRow.data.piPlanQty === "number" &&
+                      Number.isFinite(selectedRow.data.piPlanQty) &&
+                      selectedRow.data.piPlanQty > 0
                         ? "font-mono font-bold tabular-nums text-destructive"
-                        : "font-medium text-foreground"
+                        : field.key === "piPlanQty"
+                          ? "font-mono font-medium tabular-nums text-foreground"
+                          : "font-medium text-foreground"
                     }`}
                   >
                     {displayValue(selectedRow.data[field.key] as string | number | undefined)}

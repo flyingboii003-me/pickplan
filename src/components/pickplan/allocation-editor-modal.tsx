@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Plus, RotateCcw, Search, X } from "lucide-react";
+import { AlertTriangle, Plus, RotateCcw, Search, X } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { formatNumber, getLocationTypeLabel } from "@/lib/format";
 import {
@@ -208,6 +208,20 @@ export function AllocationEditorModal({
     [selectedEntries],
   );
 
+  const alreadyPickedQty = useMemo(() => {
+    if (!selectedProductNo) return 0;
+    return allRows.reduce((sum, row) => {
+      if (row.contactOrderNo !== contactOrderNo) return sum;
+      if (row.productNo !== selectedProductNo) return sum;
+      if (mode === "edit" && initialRow && row.rowId === initialRow.rowId) {
+        return sum;
+      }
+      return sum + (Number.isFinite(row.qty) && row.qty > 0 ? row.qty : 0);
+    }, 0);
+  }, [allRows, contactOrderNo, selectedProductNo, mode, initialRow]);
+
+  const totalSelectedQty = alreadyPickedQty + selectedPlanQty;
+
   const planQty = useMemo(() => {
     if (activeSku?.planQty && activeSku.planQty > 0) return activeSku.planQty;
     if (activeSku?.shortageQty && activeSku.shortageQty > 0) return activeSku.shortageQty;
@@ -254,7 +268,9 @@ export function AllocationEditorModal({
         return sum + (Number.isFinite(n) && n > 0 ? n : 0);
       }, 0);
       const remainingNeed =
-        planQty > 0 ? Math.max(1, planQty - currentSelectedTotal) : option.remainingQty;
+        planQty > 0
+          ? Math.max(1, planQty - alreadyPickedQty - currentSelectedTotal)
+          : option.remainingQty;
       const defaultQty = Math.max(
         1,
         Math.min(option.remainingQty, remainingNeed),
@@ -361,7 +377,7 @@ export function AllocationEditorModal({
     });
   }
 
-  const qtyDiff = planQty > 0 ? selectedPlanQty - planQty : 0;
+  const qtyDiff = planQty > 0 ? totalSelectedQty - planQty : 0;
 
   return (
     <div
@@ -522,14 +538,20 @@ export function AllocationEditorModal({
 
             <ReadOnlyField
               label="Selected Qty"
-              value={`${formatNumber(selectedPlanQty)} krt`}
+              value={`${formatNumber(totalSelectedQty)} krt`}
               alignRight
               mono
-              highlight={selectedPlanQty > 0}
+              highlight={totalSelectedQty > 0}
             />
 
             {planQty > 0 && (
-              <div className="flex items-center gap-2 lg:justify-end">
+              <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                {alreadyPickedQty > 0 && (
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    Sudah dipick {formatNumber(alreadyPickedQty)} + pilihan ini{" "}
+                    {formatNumber(selectedPlanQty)} krt
+                  </span>
+                )}
                 {qtyDiff === 0 ? (
                   <Badge variant="success">Sesuai Plan Qty</Badge>
                 ) : qtyDiff < 0 ? (
@@ -537,10 +559,32 @@ export function AllocationEditorModal({
                     Kurang {formatNumber(Math.abs(qtyDiff))} krt
                   </Badge>
                 ) : (
-                  <Badge variant="info">
+                  <Badge variant="destructive">
                     Lebih +{formatNumber(qtyDiff)} krt
                   </Badge>
                 )}
+              </div>
+            )}
+
+            {planQty > 0 && qtyDiff !== 0 && (
+              <div
+                role="alert"
+                className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs font-medium lg:col-span-2 ${
+                  qtyDiff > 0
+                    ? "border-destructive/30 bg-destructive/10 text-destructive"
+                    : "border-warning/40 bg-warning/10 text-foreground"
+                }`}
+              >
+                <AlertTriangle
+                  className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                    qtyDiff > 0 ? "text-destructive" : "text-warning"
+                  }`}
+                />
+                <span>
+                  {qtyDiff > 0
+                    ? `Peringatan: total qty picking untuk SKU ${selectedProductNo} (${formatNumber(totalSelectedQty)} krt) melampaui permintaan shipment (${formatNumber(planQty)} krt) sebanyak ${formatNumber(qtyDiff)} krt.`
+                    : `Peringatan: total qty picking untuk SKU ${selectedProductNo} (${formatNumber(totalSelectedQty)} krt) masih kurang ${formatNumber(Math.abs(qtyDiff))} krt dari permintaan shipment (${formatNumber(planQty)} krt).`}
+                </span>
               </div>
             )}
           </div>
@@ -588,7 +632,7 @@ export function AllocationEditorModal({
                         <th className="px-2.5 py-2">Location No</th>
                         <th className="px-2.5 py-2">Product No</th>
                         <th className="px-2.5 py-2 text-right">Sisa Qty</th>
-                        <th className="px-2.5 py-2 text-right text-destructive">PI Plan Qty</th>
+                        <th className="px-2.5 py-2 text-right">PI Plan Qty</th>
                         <th className="bg-primary/15 px-2.5 py-2 text-right text-primary">
                           Pick Qty
                         </th>
@@ -667,7 +711,13 @@ export function AllocationEditorModal({
                                 ? "Habis"
                                 : formatNumber(option.remainingQty)}
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-bold tabular-nums text-destructive">
+                            <td
+                              className={`whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums ${
+                                Math.max(0, option.totalAvailableQty - option.remainingQty) > 0
+                                  ? "font-bold text-destructive"
+                                  : "text-foreground"
+                              }`}
+                            >
                               {formatNumber(
                                 Math.max(0, option.totalAvailableQty - option.remainingQty),
                               )}
@@ -742,10 +792,25 @@ export function AllocationEditorModal({
             <strong className="text-foreground">
               {selectedEntries.length}
             </strong>{" "}
-            lokasi dipilih · Total{" "}
+            lokasi dipilih · Pilihan ini{" "}
             <strong className="text-primary">
               {formatNumber(selectedPlanQty)} krt
             </strong>
+            {alreadyPickedQty > 0 && (
+              <>
+                {" "}
+                · Total shipment{" "}
+                <strong
+                  className={
+                    planQty > 0 && qtyDiff > 0
+                      ? "text-destructive"
+                      : "text-foreground"
+                  }
+                >
+                  {formatNumber(totalSelectedQty)} krt
+                </strong>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={onClose}>

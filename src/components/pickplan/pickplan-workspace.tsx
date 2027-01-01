@@ -165,11 +165,41 @@ export function PickplanWorkspace() {
 
   if (!hasHydratedWorkspace) {
     return (
-      <Card>
-        <CardContent className="py-10 text-center text-sm text-muted-foreground">
-          Memuat stok WMS dan Plan Outbound dari Firebase...
-        </CardContent>
-      </Card>
+      <div className="space-y-6" role="status" aria-live="polite" aria-busy="true">
+        <Card>
+          <CardContent className="space-y-3 py-6">
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <span className="font-medium text-foreground">
+                Memuat stok WMS dan Plan Outbound dari Firebase...
+              </span>
+              <span className="text-muted-foreground">Mohon tunggu</span>
+            </div>
+            <div
+              className="relative h-2 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label="Memuat data impor dan validasi"
+            >
+              <div className="h-full w-2/5 rounded-full bg-primary animate-loading-bar" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          {[0, 1].map((item) => (
+            <Card key={item}>
+              <CardHeader className="space-y-2">
+                <div className="h-4 w-36 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-3/4 animate-pulse rounded bg-muted/70" />
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="h-8 w-48 animate-pulse rounded-lg bg-muted" />
+                <div className="h-16 w-full animate-pulse rounded-lg border border-dashed border-border bg-muted/40" />
+                <div className="h-24 w-full animate-pulse rounded-lg bg-muted/50" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </div>
     );
   }
 
