@@ -90,6 +90,19 @@ function sourceIdentity(locationNo: string, source: PickingAllocation["sources"]
   return [locationNo, source.invenNo ?? "", source.lotNo ?? "", source.palletNo ?? ""].join("|");
 }
 
+function getDoubleDeepSlotKey(location: LocationCandidate): string | null {
+  const sampleLocation = location.groups[0]?.location;
+  if (
+    !sampleLocation ||
+    sampleLocation.locationType !== "rack" ||
+    sampleLocation.level === null ||
+    sampleLocation.rackingPosition === null
+  ) {
+    return null;
+  }
+  return `${sampleLocation.zone}|${sampleLocation.rackingPosition}|${sampleLocation.level}`;
+}
+
 function prioritizeRackLooseRemainder(
   allocations: PickingAllocation[],
   demand: DemandItem[],
@@ -419,6 +432,15 @@ export function solveExactPicking(
   );
 
   const tiers = [...new Set(locations.map((location) => location.tier))].sort((a, b) => a - b);
+  const pairedDeepBySlot = new Map<string, LocationCandidate>();
+  for (const location of locations) {
+    if (!location.isDeep) continue;
+    if (location.groups.every((group) => group.location.locationType !== "rack")) continue;
+    const slotKey = getDoubleDeepSlotKey(location);
+    if (slotKey && !pairedDeepBySlot.has(slotKey)) {
+      pairedDeepBySlot.set(slotKey, location);
+    }
+  }
 
   for (const tier of tiers) {
     const tierLocations = locations.filter((location) => location.tier === tier);
@@ -510,6 +532,62 @@ export function solveExactPicking(
       location.groups.some((group) => group.location.locationType === "rack"),
     );
 
+    const consumePairedDeepFullPallets = (): void => {
+      const selectedFrontLocations = [...selectedLocationMap.values()].filter(
+        (location) =>
+          !location.isDeep &&
+          location.groups.some((group) => group.location.locationType === "rack"),
+      );
+      if (selectedFrontLocations.length === 0 || pairedDeepBySlot.size === 0) return;
+
+      for (const frontLoc of selectedFrontLocations) {
+        const slotKey = getDoubleDeepSlotKey(frontLoc);
+        if (!slotKey) continue;
+        const deepSource = pairedDeepBySlot.get(slotKey);
+        if (!deepSource) continue;
+
+        const [deepRemaining] = buildRemainingLocationCandidates(
+          [deepSource],
+          consumedByLocationProduct,
+        );
+        if (!deepRemaining) continue;
+
+        for (const productNo of frontLoc.stocks.keys()) {
+          const remainingDemand = remainingByProduct.get(productNo) ?? 0;
+          if (remainingDemand <= 0) continue;
+          const deepAvail = deepRemaining.stocks.get(productNo) ?? 0;
+          if (deepAvail <= 0) continue;
+          const upp = deepRemaining.groups.find(
+            (group) => group.productNo === productNo && isValidUpp(group.skuUnitQty),
+          )?.skuUnitQty;
+          if (!isValidUpp(upp)) continue;
+
+          const deepFullQty = Math.min(
+            Math.floor(deepAvail / upp) * upp,
+            Math.floor(remainingDemand / upp) * upp,
+          );
+          if (deepFullQty <= 0) continue;
+
+          const deepAllocated = consumeSelectedSubpassLocations(
+            [deepRemaining],
+            [{ productNo, totalQty: deepFullQty, byShipment: [] }],
+            consumedByLocationProduct,
+            selectedLocationMap,
+          );
+          const takenQty = deepAllocated.get(productNo) ?? 0;
+          if (takenQty <= 0) continue;
+          remainingByProduct.set(
+            productNo,
+            Math.max(0, (remainingByProduct.get(productNo) ?? 0) - takenQty),
+          );
+          rackAllocatedByProduct.set(
+            productNo,
+            (rackAllocatedByProduct.get(productNo) ?? 0) + takenQty,
+          );
+        }
+      }
+    };
+
     const runRackSubpass = (
       levelFilter: ((level: number) => boolean) | undefined,
       mode: "full" | "loose",
@@ -532,8 +610,48 @@ export function solveExactPicking(
       );
       if (relevantCandidates.length === 0) return;
 
+      // For full-pallet selection, combine each front Double-Deep bay with the
+      // full-pallet stock of its exact paired deep slot (same zone/pos/level)
+      // so the solver empties front + deep together before opening another rack.
+      const realFrontByLocationNo = new Map(
+        relevantCandidates.map((location) => [location.locationNo, location]),
+      );
+      const searchCandidates =
+        mode === "full" && pairedDeepBySlot.size > 0
+          ? relevantCandidates.map((frontLoc) => {
+              const slotKey = getDoubleDeepSlotKey(frontLoc);
+              const deepSource = slotKey ? pairedDeepBySlot.get(slotKey) : undefined;
+              if (!deepSource) return frontLoc;
+              const [deepRemaining] = buildRemainingLocationCandidates(
+                [deepSource],
+                consumedByLocationProduct,
+              );
+              if (!deepRemaining) return frontLoc;
+
+              const combinedStocks = new Map(frontLoc.stocks);
+              let hasPairedDeepBonus = false;
+              for (const item of remainingDemand) {
+                const frontQty = frontLoc.stocks.get(item.productNo) ?? 0;
+                if (frontQty <= 0) continue;
+                const deepAvail = deepRemaining.stocks.get(item.productNo) ?? 0;
+                if (deepAvail <= 0) continue;
+                const upp = deepRemaining.groups.find(
+                  (group) => group.productNo === item.productNo && isValidUpp(group.skuUnitQty),
+                )?.skuUnitQty;
+                if (!isValidUpp(upp)) continue;
+                const frontFullQty = Math.floor(frontQty / upp) * upp;
+                if (frontFullQty <= 0) continue;
+                const deepFullQty = Math.floor(deepAvail / upp) * upp;
+                if (deepFullQty <= 0) continue;
+                combinedStocks.set(item.productNo, frontQty + deepFullQty);
+                hasPairedDeepBonus = true;
+              }
+              return hasPairedDeepBonus ? { ...frontLoc, stocks: combinedStocks } : frontLoc;
+            })
+          : relevantCandidates;
+
       const tierStock = new Map<string, number>();
-      for (const location of relevantCandidates) {
+      for (const location of searchCandidates) {
         for (const [productNo, qty] of location.stocks) {
           tierStock.set(productNo, (tierStock.get(productNo) ?? 0) + qty);
         }
@@ -556,13 +674,16 @@ export function solveExactPicking(
         .filter((item) => item.totalQty > 0);
       if (subpassTargets.length === 0) return;
 
-      recordTierCandidateStats(tierProfile, relevantCandidates, remainingDemand, demand);
-      const selectedRackLocations = findMinimumCoveringLocationsDecomposed(
-        relevantCandidates,
+      recordTierCandidateStats(tierProfile, searchCandidates, remainingDemand, demand);
+      const selectedSearchLocations = findMinimumCoveringLocationsDecomposed(
+        searchCandidates,
         subpassTargets,
         tierProfile,
         onProgress,
         mode === "full",
+      );
+      const selectedRackLocations = selectedSearchLocations.map(
+        (location) => realFrontByLocationNo.get(location.locationNo) ?? location,
       );
       const actualAllocated = consumeSelectedSubpassLocations(
         selectedRackLocations,
@@ -586,6 +707,9 @@ export function solveExactPicking(
           (rackAllocatedByProduct.get(item.productNo) ?? 0) + allocatedQty,
         );
       }
+
+      // Immediately pull full pallets from paired deep slots behind newly opened front bays.
+      consumePairedDeepFullPallets();
     };
 
     runRackSubpass(undefined, "full");

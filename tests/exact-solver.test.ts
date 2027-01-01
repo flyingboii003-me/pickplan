@@ -245,6 +245,85 @@ test("Deep loose remainder is allowed when no front stock exists in nearby zone 
   assert.equal(result.allocations[0].qty, 40);
 });
 
+test("Double Deep empties paired front and deep slots together before picking another front rack", () => {
+  const front = stock("SKU-A", "NP-05-1", "NP", 32);
+  front.location.isDoubleDeep = true;
+  front.skuUnitQty = 32;
+
+  const deep = stock("SKU-A", "NP-05-1D", "NP", 32);
+  deep.location.isDoubleDeep = true;
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const otherFront = stock("SKU-A", "NO-01-1", "NO", 32);
+  otherFront.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [otherFront, front, deep],
+    demand: [demand("SKU-A", 64)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 64);
+  assert.deepEqual(
+    result.selectedLocations.sort(),
+    ["NP-05-1", "NP-05-1D"],
+  );
+  assert.equal(
+    result.allocations.some((allocation) => allocation.locationNo === "NO-01-1"),
+    false,
+  );
+});
+
+test("Double Deep paired full pallet is taken right after its loose front slot is opened", () => {
+  const front = stock("SKU-A", "NP-05-1", "NP", 10);
+  front.location.isDoubleDeep = true;
+  front.skuUnitQty = 32;
+
+  const deep = stock("SKU-A", "NP-05-1D", "NP", 32);
+  deep.location.isDoubleDeep = true;
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [front, deep],
+    demand: [demand("SKU-A", 42)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 42);
+  assert.equal(result.allocations.find((a) => a.locationNo === "NP-05-1")?.qty, 10);
+  assert.equal(result.allocations.find((a) => a.locationNo === "NP-05-1D")?.qty, 32);
+});
+
+test("Double Deep paired deep slot only takes full pallets while other front loose stock remains", () => {
+  const front = stock("SKU-A", "NP-05-1", "NP", 32);
+  front.location.isDoubleDeep = true;
+  front.skuUnitQty = 32;
+
+  const deep = stock("SKU-A", "NP-05-1D", "NP", 40);
+  deep.location.isDoubleDeep = true;
+  deep.location.isDeep = true;
+  deep.skuUnitQty = 32;
+
+  const nearbyLooseFront = stock("SKU-A", "NO-01-1", "NO", 8);
+  nearbyLooseFront.skuUnitQty = 32;
+
+  const result = solveExactPicking({
+    mainPairIndex: 3,
+    stockGroups: [front, deep, nearbyLooseFront],
+    demand: [demand("SKU-A", 72)],
+  });
+
+  assert.equal(result.isComplete, true);
+  assert.equal(result.allocatedQty, 72);
+  assert.equal(result.allocations.find((a) => a.locationNo === "NP-05-1")?.qty, 32);
+  assert.equal(result.allocations.find((a) => a.locationNo === "NP-05-1D")?.qty, 32);
+  assert.equal(result.allocations.find((a) => a.locationNo === "NO-01-1")?.qty, 8);
+});
+
 test("DN is included in the ninth main cluster", () => {
   const result = solveExactPicking({
     mainPairIndex: 9,
