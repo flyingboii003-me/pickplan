@@ -561,6 +561,101 @@
         }
       },
       "required": ["teamId", "kind", "partIndex", "itemCount", "data", "createdBy", "updatedAt"]
+    },
+    "InboundPlan": {
+      "title": "InboundPlan",
+      "description": "Satu dokumen Plan Inbound (Receiving Order / RO) beserta detail GR dan penugasan lokasi Putaway per pallet.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "enum": ["pickplan-main"], "description": "Identitas ruang kerja bersama tim." },
+        "roNo": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Nomor RO / Receiving Order." },
+        "customerNo": { "type": "string", "maxLength": 64, "description": "Kode customer (opsional)." },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Nama customer." },
+        "status": { "type": "string", "enum": ["planned", "gr_completed", "putaway_completed"], "description": "Status proses inbound." },
+        "planDate": { "type": "string", "maxLength": 40, "description": "Tanggal inbound." },
+        "sender": { "type": "string", "maxLength": 120, "description": "Nama pengirim." },
+        "ajuRaNo": { "type": "string", "maxLength": 80, "description": "Nomor Aju RA." },
+        "containerNo": { "type": "string", "maxLength": 80, "description": "Nomor Container." },
+        "sealNo": { "type": "string", "maxLength": 80, "description": "Nomor Seal." },
+        "policeNo": { "type": "string", "maxLength": 40, "description": "Nomor Polisi." },
+        "entryTime": { "type": "string", "maxLength": 40, "description": "Jam Masuk." },
+        "unloadStartTime": { "type": "string", "maxLength": 40, "description": "Jam Mulai Bongkar." },
+        "unloadEndTime": { "type": "string", "maxLength": 40, "description": "Jam Selesai Bongkar." },
+        "grTime": { "type": "string", "maxLength": 40, "description": "Jam GR." },
+        "shift": { "type": "string", "maxLength": 40, "description": "Shift putaway." },
+        "skuCount": { "type": "number", "description": "Jumlah SKU unik dalam RO." },
+        "totalQty": { "type": "number", "description": "Total karton dalam RO." },
+        "palletCount": { "type": "number", "description": "Total baris pallet GR/Putaway." },
+        "putawayPalletCount": { "type": "number", "description": "Jumlah pallet yang sudah terisi lokasi putaway." },
+        "rowCount": { "type": "number", "description": "Jumlah baris impor Plan Inbound." },
+        "rows": { "type": "array", "description": "Baris Plan Inbound terindeks (maks. 500 baris)." },
+        "grLines": { "type": "array", "description": "Detail lot, tanggal produksi/expiry, dan lokasi putaway per pallet (maks. 500 baris)." },
+        "grCompletedAt": { "type": "string", "format": "date-time", "description": "Waktu server saat GR diselesaikan." },
+        "putawayCompletedAt": { "type": "string", "format": "date-time", "description": "Waktu server saat seluruh putaway selesai." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembuat." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembaru terakhir." },
+        "updatedByUsername": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._-]+$", "description": "Username pembaru terakhir." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu diperbarui." }
+      },
+      "required": [
+        "teamId",
+        "roNo",
+        "customerNo",
+        "customerName",
+        "status",
+        "skuCount",
+        "totalQty",
+        "palletCount",
+        "putawayPalletCount",
+        "rowCount",
+        "rows",
+        "grLines",
+        "createdBy",
+        "updatedBy",
+        "updatedByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MasterLocationChunk": {
+      "title": "MasterLocationChunk",
+      "description": "Potongan daftar Master Lokasi WMS (maks. 400 lokasi per dokumen) untuk efisiensi kuota baca/tulis Firestore.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "enum": ["pickplan-main"], "description": "Identitas ruang kerja bersama tim." },
+        "chunkIndex": { "type": "number", "description": "Urutan dokumen chunk (mulai dari 0)." },
+        "rowCount": { "type": "number", "description": "Jumlah lokasi dalam chunk ini (maks. 400)." },
+        "locations": {
+          "type": "array",
+          "description": "Daftar lokasi WMS ({ locationNo, locationType, zoneNo }).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "locationNo": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Location No (unik, huruf besar)." },
+              "locationType": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Location Type dari WMS." },
+              "zoneNo": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Zone No dari WMS." }
+            },
+            "required": ["locationNo", "locationType", "zoneNo"]
+          }
+        },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembuat chunk." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembaru terakhir." },
+        "updatedByUsername": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._-]+$", "description": "Username pembaru terakhir." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu diperbarui." }
+      },
+      "required": [
+        "teamId",
+        "chunkIndex",
+        "rowCount",
+        "locations",
+        "createdBy",
+        "updatedBy",
+        "updatedByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -595,6 +690,14 @@
     "/pickingReviews/{reviewId}/payload/{partId}": {
       "schema": { "$ref": "#/entities/PickingReviewPayloadPart" },
       "description": "Snapshot penuh stok/demand, rekomendasi awal, dan draft baris review ter-chunk."
+    },
+    "/inboundPlans/{inboundId}": {
+      "schema": { "$ref": "#/entities/InboundPlan" },
+      "description": "Rencana Inbound (RO), detail penerimaan barang (GR), dan penugasan lokasi Putaway."
+    },
+    "/masterLocations/{chunkId}": {
+      "schema": { "$ref": "#/entities/MasterLocationChunk" },
+      "description": "Daftar Master Lokasi yang terdaftar di WMS utama (ter-chunk maks. 400 lokasi/dokumen)."
     }
   }
 }

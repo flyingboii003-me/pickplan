@@ -206,11 +206,14 @@ input[type="radio"] {
     print-color-adjust: exact;
   }
 
-  .picking-print-table thead {
+  .picking-print-table thead,
+  .inbound-print-table thead {
     display: table-header-group;
   }
 
-  .picking-print-table tr {
+  .picking-print-table tr,
+  .inbound-print-table tr,
+  .inbound-print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
   }

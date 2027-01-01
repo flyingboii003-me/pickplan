@@ -12,10 +12,12 @@ import {
 import { useAuth } from "@/components/auth/auth-provider";
 import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import {
+  INBOUND_REQUIRED_COLUMNS,
   OUTBOUND_REQUIRED_COLUMNS,
   WMS_REQUIRED_COLUMNS,
   type IndexedImportRow,
 } from "@/modules/import";
+import { buildWmsUppMap } from "@/modules/inbound";
 import {
   applyReviewReservationsToWmsEntries,
   buildEligibleStockGroups,
@@ -24,19 +26,28 @@ import {
 } from "@/modules/inventory";
 import {
   createSavedReview,
+  deleteInboundPlanRemote,
   deleteOutboundShipment,
   deleteSavedReviewRemote,
   loadActiveWmsDataset,
+  loadInboundPlans,
+  loadMasterLocations,
   loadOutboundDataset,
   loadSavedReviewDetail,
   loadSavedReviewSummaries,
   markOutboundShipmentsCompleted,
+  mergeMasterLocations,
   releaseReviewReservationsRemote,
   reopenOutboundShipments,
   replaceWmsDatasetAtomically,
+  saveInboundGrRemote,
+  saveInboundPutawayRemote,
+  saveMasterLocationsRemote,
   saveReviewDraftRows,
   updateReviewReservationStatusRemote,
+  upsertInboundPlans,
   upsertOutboundShipments,
+  type InboundUpsertSummary,
   type OutboundUpsertSummary,
   type PersistenceActor,
   type SavedReviewSummary,
@@ -62,6 +73,7 @@ import {
   type ShipmentSelectionValidation,
 } from "@/modules/shipment";
 import {
+  validateInboundImport,
   validateOutboundAgainstWms,
   validateOutboundImport,
   validateWmsImport,
@@ -70,6 +82,12 @@ import {
 } from "@/modules/validation";
 import type {
   CompletedShipmentInfo,
+  InboundGrPalletLine,
+  InboundPlanHeaderMeta,
+  InboundPlanRecord,
+  MasterLocationRecord,
+  MasterLocationUpsertSummary,
+  PlanInboundRow,
   PlanOutboundRow,
   ShipmentMode,
   ShipmentSummary,
@@ -86,6 +104,11 @@ interface PickplanContextValue {
   wmsValidation: DatasetValidationResult | null;
   outboundRows: IndexedImportRow<PlanOutboundRow>[];
   outboundValidation: DatasetValidationResult | null;
+  inboundPlans: InboundPlanRecord[];
+  inboundRows: IndexedImportRow<PlanInboundRow>[];
+  inboundValidation: DatasetValidationResult | null;
+  masterLocations: MasterLocationRecord[];
+  wmsUppMap: Map<string, number>;
   crossValidation: CrossValidationResult | null;
   stockResult: StockProcessingResult | null;
   shipments: ShipmentSummary[];
@@ -122,6 +145,30 @@ interface PickplanContextValue {
     rows: IndexedImportRow<PlanOutboundRow>[],
     validation: DatasetValidationResult,
   ) => Promise<OutboundUpsertSummary>;
+  commitInboundImport: (
+    rows: IndexedImportRow<PlanInboundRow>[],
+    validation: DatasetValidationResult,
+  ) => Promise<InboundUpsertSummary>;
+  saveInboundGr: (
+    inboundId: string,
+    payload: {
+      header: InboundPlanHeaderMeta;
+      grLines: readonly InboundGrPalletLine[];
+      markCompleted: boolean;
+    },
+  ) => Promise<void>;
+  saveInboundPutaway: (
+    inboundId: string,
+    payload: {
+      grLines: readonly InboundGrPalletLine[];
+      shift: string;
+    },
+  ) => Promise<void>;
+  deleteInboundPlan: (inboundId: string) => Promise<void>;
+  upsertMasterLocations: (
+    records: readonly MasterLocationRecord[],
+  ) => Promise<MasterLocationUpsertSummary>;
+  deleteMasterLocation: (locationNo: string) => Promise<void>;
   removeOutboundShipment: (contactOrderNo: string) => Promise<void>;
   setShipmentMode: (mode: ShipmentMode) => void;
   toggleOrderNo: (contactOrderNo: string) => void;
@@ -171,6 +218,33 @@ function buildOutboundValidationFromRows(
   });
 }
 
+function buildInboundRowsFromPlans(
+  plans: readonly InboundPlanRecord[],
+): IndexedImportRow<PlanInboundRow>[] {
+  const rows: IndexedImportRow<PlanInboundRow>[] = [];
+  for (const plan of plans) {
+    for (const entry of plan.rows) {
+      rows.push({
+        rowNumber: rows.length + 2,
+        data: entry.data,
+        raw: {},
+      });
+    }
+  }
+  return rows;
+}
+
+function buildInboundValidationFromRows(
+  rows: IndexedImportRow<PlanInboundRow>[],
+): DatasetValidationResult | null {
+  if (rows.length === 0) return null;
+  return validateInboundImport({
+    headers: [...INBOUND_REQUIRED_COLUMNS],
+    missingColumns: [],
+    rows,
+  });
+}
+
 export function PickplanProvider({ children }: { children: React.ReactNode }) {
   const { user, profile, authReady } = useAuth();
   const [wmsRows, setWmsRows] = useState<IndexedImportRow<WmsInventoryRow>[]>([]);
@@ -183,6 +257,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   >({});
   const [outboundValidation, setOutboundValidation] =
     useState<DatasetValidationResult | null>(null);
+  const [inboundPlans, setInboundPlans] = useState<InboundPlanRecord[]>([]);
+  const [masterLocations, setMasterLocations] = useState<MasterLocationRecord[]>([]);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
   const [selectedOrderNos, setSelectedOrderNos] = useState<string[]>([]);
   const [savedReviewSummaries, setSavedReviewSummaries] = useState<SavedReviewSummary[]>([]);
@@ -203,13 +279,38 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     setWorkspaceError(null);
 
-    const [wmsResult, outboundResult, reviewsResult] = await Promise.allSettled([
-      loadActiveWmsDataset(),
-      loadOutboundDataset(),
-      loadSavedReviewSummaries(),
-    ]);
+    const [wmsResult, outboundResult, reviewsResult, inboundResult, locationResult] =
+      await Promise.allSettled([
+        loadActiveWmsDataset(),
+        loadOutboundDataset(),
+        loadSavedReviewSummaries(),
+        loadInboundPlans(),
+        loadMasterLocations(),
+      ]);
 
     const errors: string[] = [];
+
+    if (inboundResult.status === "fulfilled") {
+      setInboundPlans(inboundResult.value);
+    } else {
+      errors.push(
+        `Plan Inbound: ${formatFirestoreErrorMessage(
+          inboundResult.reason,
+          "Gagal memuat Plan Inbound dari Firebase.",
+        )}`,
+      );
+    }
+
+    if (locationResult.status === "fulfilled") {
+      setMasterLocations(locationResult.value);
+    } else {
+      errors.push(
+        `Master Lokasi: ${formatFirestoreErrorMessage(
+          locationResult.reason,
+          "Gagal memuat Master Lokasi dari Firebase.",
+        )}`,
+      );
+    }
 
     if (wmsResult.status === "fulfilled") {
       setWmsRows(wmsResult.value.rows);
@@ -284,9 +385,33 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       loadActiveWmsDataset(),
       loadOutboundDataset(),
       loadSavedReviewSummaries(),
-    ]).then(async ([wmsResult, outboundResult, reviewsResult]) => {
+      loadInboundPlans(),
+      loadMasterLocations(),
+    ]).then(async ([wmsResult, outboundResult, reviewsResult, inboundResult, locationResult]) => {
       if (cancelled) return;
       const errors: string[] = [];
+
+      if (inboundResult.status === "fulfilled") {
+        setInboundPlans(inboundResult.value);
+      } else {
+        errors.push(
+          `Plan Inbound: ${formatFirestoreErrorMessage(
+            inboundResult.reason,
+            "Gagal memuat Plan Inbound dari Firebase.",
+          )}`,
+        );
+      }
+
+      if (locationResult.status === "fulfilled") {
+        setMasterLocations(locationResult.value);
+      } else {
+        errors.push(
+          `Master Lokasi: ${formatFirestoreErrorMessage(
+            locationResult.reason,
+            "Gagal memuat Master Lokasi dari Firebase.",
+          )}`,
+        );
+      }
 
       if (wmsResult.status === "fulfilled") {
         setWmsRows(wmsResult.value.rows);
@@ -482,6 +607,117 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     setCompletedShipmentMeta(merged.completedByOrderNo);
     setOutboundValidation(buildOutboundValidationFromRows(merged.rows));
     setSelectedOrderNos((prev) => prev.filter((item) => item !== contactOrderNo));
+  }
+
+  async function commitInboundImport(
+    rows: IndexedImportRow<PlanInboundRow>[],
+    validation: DatasetValidationResult,
+  ): Promise<InboundUpsertSummary> {
+    if (!validation.isValidStructure || validation.hasErrors || rows.length === 0) {
+      throw new Error(
+        "Data Plan Inbound masih memiliki error validasi sehingga tidak disimpan.",
+      );
+    }
+    const summary = await upsertInboundPlans(rows, requireActor());
+    const nextPlans = await loadInboundPlans();
+    setInboundPlans(nextPlans);
+    setWorkspaceError(null);
+    return summary;
+  }
+
+  async function saveInboundGr(
+    inboundId: string,
+    payload: {
+      header: InboundPlanHeaderMeta;
+      grLines: readonly InboundGrPalletLine[];
+      markCompleted: boolean;
+    },
+  ): Promise<void> {
+    const target = inboundPlans.find((plan) => plan.id === inboundId);
+    if (!target) return;
+    const result = await saveInboundGrRemote(
+      inboundId,
+      {
+        ...payload,
+        alreadyCompleted: Boolean(target.grCompletedAt),
+      },
+      requireActor(),
+    );
+    setInboundPlans((prev) =>
+      prev.map((plan) =>
+        plan.id === inboundId
+          ? {
+              ...plan,
+              ...payload.header,
+              status: result.status,
+              grLines: result.grLines,
+              palletCount: result.palletCount,
+              putawayPalletCount: result.putawayPalletCount,
+              grCompletedAt: result.grCompletedAt ?? plan.grCompletedAt,
+              updatedAt: result.updatedAt,
+            }
+          : plan,
+      ),
+    );
+  }
+
+  async function saveInboundPutaway(
+    inboundId: string,
+    payload: {
+      grLines: readonly InboundGrPalletLine[];
+      shift: string;
+    },
+  ): Promise<void> {
+    const target = inboundPlans.find((plan) => plan.id === inboundId);
+    if (!target) return;
+    const result = await saveInboundPutawayRemote(
+      inboundId,
+      {
+        ...payload,
+        alreadyPutawayCompleted: Boolean(target.putawayCompletedAt),
+      },
+      requireActor(),
+    );
+    setInboundPlans((prev) =>
+      prev.map((plan) =>
+        plan.id === inboundId
+          ? {
+              ...plan,
+              shift: payload.shift,
+              status: result.status,
+              grLines: result.grLines,
+              palletCount: result.palletCount,
+              putawayPalletCount: result.putawayPalletCount,
+              putawayCompletedAt:
+                result.putawayCompletedAt ?? plan.putawayCompletedAt,
+              updatedAt: result.updatedAt,
+            }
+          : plan,
+      ),
+    );
+  }
+
+  async function deleteInboundPlan(inboundId: string): Promise<void> {
+    await deleteInboundPlanRemote(inboundId);
+    setInboundPlans((prev) => prev.filter((plan) => plan.id !== inboundId));
+  }
+
+  async function upsertMasterLocations(
+    records: readonly MasterLocationRecord[],
+  ): Promise<MasterLocationUpsertSummary> {
+    const { merged, summary } = mergeMasterLocations(masterLocations, records);
+    const saved = await saveMasterLocationsRemote(merged, requireActor());
+    setMasterLocations(saved);
+    return summary;
+  }
+
+  async function deleteMasterLocation(locationNo: string): Promise<void> {
+    const target = locationNo.trim().toUpperCase();
+    const next = masterLocations.filter(
+      (item) => item.locationNo.trim().toUpperCase() !== target,
+    );
+    const saved = await saveMasterLocationsRemote(next, requireActor());
+    setMasterLocations(saved);
   }
 
   function setShipmentMode(mode: ShipmentMode) {
@@ -808,6 +1044,18 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     [wmsRows, savedReviews],
   );
 
+  const wmsUppMap = useMemo(() => buildWmsUppMap(wmsRows), [wmsRows]);
+
+  const inboundRows = useMemo(
+    () => buildInboundRowsFromPlans(inboundPlans),
+    [inboundPlans],
+  );
+
+  const inboundValidation = useMemo(
+    () => buildInboundValidationFromRows(inboundRows),
+    [inboundRows],
+  );
+
   const stockResult = useMemo(() => {
     if (!wmsValidation?.isValidStructure || effectiveWmsRows.length === 0) {
       return null;
@@ -870,6 +1118,11 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         wmsValidation,
         outboundRows,
         outboundValidation,
+        inboundPlans,
+        inboundRows,
+        inboundValidation,
+        masterLocations,
+        wmsUppMap,
         crossValidation,
         stockResult,
         shipments,
@@ -891,6 +1144,12 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         setOutboundData,
         commitWmsImport,
         commitOutboundImport,
+        commitInboundImport,
+        saveInboundGr,
+        saveInboundPutaway,
+        deleteInboundPlan,
+        upsertMasterLocations,
+        deleteMasterLocation,
         removeOutboundShipment,
         setShipmentMode,
         toggleOrderNo,

@@ -217,6 +217,76 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidOptionalText(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidInboundPlan(data) {
+      return isTeamId(data.teamId) &&
+        data.roNo is string &&
+        data.roNo.size() >= 1 &&
+        data.roNo.size() <= 80 &&
+        data.customerNo is string &&
+        data.customerNo.size() <= 64 &&
+        data.customerName is string &&
+        data.customerName.size() >= 1 &&
+        data.customerName.size() <= 160 &&
+        data.status in ['planned', 'gr_completed', 'putaway_completed'] &&
+        isValidOptionalText(data, 'planDate', 40) &&
+        isValidOptionalText(data, 'sender', 120) &&
+        isValidOptionalText(data, 'ajuRaNo', 80) &&
+        isValidOptionalText(data, 'containerNo', 80) &&
+        isValidOptionalText(data, 'sealNo', 80) &&
+        isValidOptionalText(data, 'policeNo', 40) &&
+        isValidOptionalText(data, 'entryTime', 40) &&
+        isValidOptionalText(data, 'unloadStartTime', 40) &&
+        isValidOptionalText(data, 'unloadEndTime', 40) &&
+        isValidOptionalText(data, 'grTime', 40) &&
+        isValidOptionalText(data, 'shift', 40) &&
+        data.skuCount is int &&
+        data.skuCount >= 0 &&
+        data.skuCount <= 500 &&
+        data.totalQty is number &&
+        data.totalQty >= 0 &&
+        data.palletCount is int &&
+        data.palletCount >= 0 &&
+        data.palletCount <= 500 &&
+        data.putawayPalletCount is int &&
+        data.putawayPalletCount >= 0 &&
+        data.putawayPalletCount <= data.palletCount &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 500 &&
+        isValidListPreview(data.rows, 500) &&
+        data.rows.size() == data.rowCount &&
+        isValidListPreview(data.grLines, 500) &&
+        (!('grCompletedAt' in data) || data.grCompletedAt is timestamp) &&
+        (!('putawayCompletedAt' in data) || data.putawayCompletedAt is timestamp) &&
+        isValidUserRef(data.createdBy) &&
+        isValidUserRef(data.updatedBy) &&
+        isValidUsername(data.updatedByUsername) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMasterLocationChunk(data) {
+      return isTeamId(data.teamId) &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 500 &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 400 &&
+        data.locations is list &&
+        data.locations.size() == data.rowCount &&
+        (data.locations.size() == 0 || data.locations[0] is map) &&
+        isValidUserRef(data.createdBy) &&
+        isValidUserRef(data.updatedBy) &&
+        isValidUsername(data.updatedByUsername) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ===== 1. Users (Strictly owner-only, no list) =====
     match /users/{userId} {
       allow get: if isPasswordSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -503,6 +573,116 @@ service cloud.firestore {
           isValidId(reviewId) &&
           existing().teamId == 'pickplan-main';
       }
+    }
+
+    // ===== 7. Inbound Plans (RO / GR / Putaway) =====
+    match /inboundPlans/{inboundId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(inboundId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(inboundId) &&
+        incoming().keys().hasAll([
+          'teamId', 'roNo', 'customerNo', 'customerName', 'status',
+          'skuCount', 'totalQty', 'palletCount', 'putawayPalletCount',
+          'rowCount', 'rows', 'grLines',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'teamId', 'roNo', 'customerNo', 'customerName', 'status',
+          'planDate', 'sender', 'ajuRaNo', 'containerNo', 'sealNo', 'policeNo',
+          'entryTime', 'unloadStartTime', 'unloadEndTime', 'grTime', 'shift',
+          'skuCount', 'totalQty', 'palletCount', 'putawayPalletCount',
+          'rowCount', 'rows', 'grLines',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidInboundPlan(incoming()) &&
+        incoming().status == 'planned' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(inboundId) &&
+        isValidInboundPlan(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().roNo == existing().roNo &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Upsert plan rows from Excel import
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerNo', 'customerName', 'planDate', 'sender', 'ajuRaNo',
+            'containerNo', 'sealNo', 'policeNo', 'skuCount', 'totalQty',
+            'rowCount', 'rows', 'updatedBy', 'updatedByUsername', 'updatedAt'
+          ]) ||
+          // Action 2: Save GR (Goods Received) lot & unloading details
+          (
+            incoming().status in ['planned', 'gr_completed'] &&
+            (!('grCompletedAt' in incoming()) || incoming().grCompletedAt == request.time || ('grCompletedAt' in existing() && incoming().grCompletedAt == existing().grCompletedAt)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'grLines', 'palletCount', 'putawayPalletCount',
+              'grCompletedAt', 'planDate', 'sender', 'ajuRaNo', 'containerNo',
+              'sealNo', 'policeNo', 'entryTime', 'unloadStartTime',
+              'unloadEndTime', 'grTime', 'shift',
+              'updatedBy', 'updatedByUsername', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Save Putaway locations per pallet
+          (
+            incoming().status in ['gr_completed', 'putaway_completed'] &&
+            (!('putawayCompletedAt' in incoming()) || incoming().putawayCompletedAt == request.time || ('putawayCompletedAt' in existing() && incoming().putawayCompletedAt == existing().putawayCompletedAt)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'grLines', 'palletCount', 'putawayPalletCount',
+              'putawayCompletedAt', 'shift',
+              'updatedBy', 'updatedByUsername', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(inboundId) &&
+        existing().teamId == 'pickplan-main';
+    }
+
+    // ===== 8. Master Locations (Chunked, up to 400 locations per doc) =====
+    match /masterLocations/{chunkId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        incoming().keys().hasAll([
+          'teamId', 'chunkIndex', 'rowCount', 'locations',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'teamId', 'chunkIndex', 'rowCount', 'locations',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidMasterLocationChunk(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        isValidMasterLocationChunk(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().chunkIndex == existing().chunkIndex &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'rowCount', 'locations', 'updatedBy', 'updatedByUsername', 'updatedAt'
+        ]);
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        existing().teamId == 'pickplan-main';
     }
   }
 }

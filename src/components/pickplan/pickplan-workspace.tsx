@@ -7,20 +7,25 @@ import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@/compo
 import { formatFirestoreErrorMessage } from "@/lib/firebase";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import {
+  importInboundFromBuffer,
+  importInboundFromText,
   importOutboundFromBuffer,
   importOutboundFromText,
   importWmsFromBuffer,
   importWmsFromText,
+  INBOUND_REQUIRED_COLUMNS,
+  INBOUND_TEMPLATE_COLUMNS,
   OUTBOUND_REQUIRED_COLUMNS,
   WMS_REQUIRED_COLUMNS,
   type IndexedImportRow,
 } from "@/modules/import";
 import {
+  validateInboundImport,
   validateOutboundImport,
   validateWmsImport,
   type DatasetValidationResult,
 } from "@/modules/validation";
-import type { PlanOutboundRow, WmsInventoryRow } from "@/types";
+import type { PlanInboundRow, PlanOutboundRow, WmsInventoryRow } from "@/types";
 import { DataImportPanel, type PreviewColumn } from "./data-import-panel";
 import { usePickplan } from "./pickplan-provider";
 
@@ -48,6 +53,26 @@ const OUTBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanOutboundRow>[] = [
   },
 ];
 
+const INBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanInboundRow>[] = [
+  { header: "RO No", render: (row) => row.roNo },
+  { header: "Customer Name", render: (row) => row.customerName },
+  { header: "Product No", render: (row) => row.productNo },
+  { header: "Product Name", render: (row) => row.productName },
+  {
+    header: "Qty",
+    alignRight: true,
+    render: (row) => (Number.isFinite(row.qty) ? row.qty : "-"),
+  },
+  {
+    header: "UPP",
+    alignRight: true,
+    render: (row) =>
+      typeof row.skuUnitQty === "number" && Number.isFinite(row.skuUnitQty)
+        ? row.skuUnitQty
+        : "WMS",
+  },
+];
+
 export function PickplanWorkspace() {
   const {
     wmsRows,
@@ -55,6 +80,9 @@ export function PickplanWorkspace() {
     wmsValidation,
     outboundRows,
     outboundValidation,
+    inboundPlans,
+    inboundRows,
+    inboundValidation,
     crossValidation,
     stockResult,
     shipments,
@@ -64,6 +92,7 @@ export function PickplanWorkspace() {
     workspaceError,
     commitWmsImport,
     commitOutboundImport,
+    commitInboundImport,
   } = usePickplan();
 
   const [wmsSaving, setWmsSaving] = useState(false);
@@ -74,6 +103,10 @@ export function PickplanWorkspace() {
   const [outboundSaving, setOutboundSaving] = useState(false);
   const [outboundStatus, setOutboundStatus] = useState<string | null>(null);
   const [outboundSaveError, setOutboundSaveError] = useState<string | null>(null);
+
+  const [inboundSaving, setInboundSaving] = useState(false);
+  const [inboundStatus, setInboundStatus] = useState<string | null>(null);
+  const [inboundSaveError, setInboundSaveError] = useState<string | null>(null);
 
   async function handleWmsChange(
     rows: IndexedImportRow<WmsInventoryRow>[],
@@ -155,6 +188,42 @@ export function PickplanWorkspace() {
       );
     } finally {
       setOutboundSaving(false);
+    }
+  }
+
+  async function handleInboundChange(
+    rows: IndexedImportRow<PlanInboundRow>[],
+    validation: DatasetValidationResult | null,
+  ) {
+    setInboundSaveError(null);
+    if (!validation || rows.length === 0) {
+      setInboundStatus(null);
+      return;
+    }
+    if (!validation.isValidStructure || validation.hasErrors) {
+      setInboundStatus(
+        "Terdapat error validasi. Plan Inbound di database belum diubah.",
+      );
+      return;
+    }
+
+    setInboundSaving(true);
+    setInboundStatus("Menyimpan Plan Inbound...");
+    try {
+      const result = await commitInboundImport(rows, validation);
+      setInboundStatus(
+        `Tersimpan: ${result.addedCount} RO baru ditambahkan, ${result.updatedCount} diperbarui (total ${result.totalPlans} RO aktif).`,
+      );
+    } catch (error) {
+      setInboundStatus(null);
+      setInboundSaveError(
+        formatFirestoreErrorMessage(
+          error,
+          "Gagal menyimpan Plan Inbound ke database.",
+        ),
+      );
+    } finally {
+      setInboundSaving(false);
     }
   }
 
@@ -291,6 +360,48 @@ export function PickplanWorkspace() {
           }}
         />
       </div>
+
+      <DataImportPanel
+        title="Plan Inbound"
+        requiredColumns={INBOUND_REQUIRED_COLUMNS}
+        previewColumns={INBOUND_PREVIEW_COLUMNS}
+        pastePlaceholder={"RO No\tCustomer No\tCustomer Name\tProduct No\tProduct Name\tQty\tSKU Unit Qty"}
+        downloadTemplateColumns={INBOUND_TEMPLATE_COLUMNS}
+        initialRows={inboundRows}
+        initialValidation={inboundValidation}
+        statusMessage={
+          inboundStatus ??
+          (inboundPlans.length > 0
+            ? `${inboundPlans.length} RO inbound tersimpan. SKU Unit Qty (UPP) opsional — otomatis membaca UPP dari WMS jika dikosongkan.`
+            : "Unduh template Excel untuk mengisi RO No, Customer Name, Product No, Product Name, Qty, dan informasi opsional (UPP, Tanggal, Pengirim, No Container, dll).")
+        }
+        saveError={inboundSaveError}
+        isSaving={inboundSaving}
+        controls={
+          inboundPlans.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/inbound/gr">
+                <Button type="button" size="sm" variant="outline">
+                  Buka GR (Goods Received)
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+              <Link href="/inbound/putaway">
+                <Button type="button" size="sm" variant="outline">
+                  Buka Putaway
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </div>
+          ) : null
+        }
+        importFromBuffer={importInboundFromBuffer}
+        importFromText={importInboundFromText}
+        validateResult={validateInboundImport}
+        onDataChange={(rows, validation) => {
+          void handleInboundChange(rows, validation);
+        }}
+      />
 
       {crossValidation && (
         <Card>
