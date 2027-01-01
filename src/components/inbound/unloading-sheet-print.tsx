@@ -111,7 +111,11 @@ export function UnloadingSheetPrint({
           <tr>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Customer : </span>
-              <span>{plan.customerName || ""}</span>
+              <span>
+                {plan.customerName && plan.customerName !== "—"
+                  ? plan.customerName
+                  : ""}
+              </span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Pengirim : </span>

@@ -61,20 +61,10 @@ export function validateInboundImport(
     if (!data.roNo) {
       issues.push({
         severity: "error",
-        code: "EMPTY_RO_NO",
-        field: "RO No",
+        code: "EMPTY_CONTACT_ORDER_NO",
+        field: "Contact Order No",
         rowNumber,
-        message: `Baris ${rowNumber}: RO No kosong.`,
-      });
-    }
-
-    if (!data.customerName) {
-      issues.push({
-        severity: "error",
-        code: "EMPTY_CUSTOMER_NAME",
-        field: "Customer Name",
-        rowNumber,
-        message: `Baris ${rowNumber}: Customer Name kosong.`,
+        message: `Baris ${rowNumber}: Contact Order No kosong.`,
       });
     }
 
@@ -135,7 +125,7 @@ export function validateInboundImport(
       issues.push({
         severity: "warning",
         code: "DUPLICATE_INBOUND_PRODUCT",
-        message: `Product No "${productNo}" pada RO "${roNo}" muncul lebih dari satu kali (baris ${rowNumbers.join(", ")}). Qty akan digabungkan.`,
+        message: `Product No "${productNo}" pada Contact Order No "${roNo}" muncul lebih dari satu kali (baris ${rowNumbers.join(", ")}). Qty akan digabungkan.`,
       });
     }
   }

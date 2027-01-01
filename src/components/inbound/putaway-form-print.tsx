@@ -90,7 +90,9 @@ export function PutawayFormPrint({
                 </div>
                 <div className="w-[28%] text-right">
                   <p className="text-xs font-bold leading-snug text-black">
-                    {plan.customerName || "—"}
+                    {plan.customerName && plan.customerName !== "—"
+                      ? plan.customerName
+                      : ""}
                   </p>
                   {plan.customerNo && (
                     <p className="font-mono text-[9.5px] text-neutral-600">

@@ -47,15 +47,56 @@ export interface PutawayFormSkuGroup {
   rows: PutawayFormPalletRow[];
 }
 
+function normalizeSkuKey(productNo: string): string {
+  return productNo.trim().toUpperCase();
+}
+
+function normalizePositiveUpp(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  const rounded = Math.round(value);
+  if (Math.abs(value - rounded) < 1e-9 && rounded > 0) {
+    return rounded;
+  }
+  return undefined;
+}
+
+/**
+ * Builds a SKU -> UPP (SKU Unit Qty) lookup map from active WMS Inventory rows.
+ * Keys are normalized uppercase. When a SKU appears on multiple rack locations,
+ * the most frequent valid positive integer SKU Unit Qty is chosen.
+ */
 export function buildWmsUppMap(
   wmsRows: readonly { data: Pick<WmsInventoryRow, "productNo" | "skuUnitQty"> }[],
 ): Map<string, number> {
-  const map = new Map<string, number>();
+  const countsBySku = new Map<string, Map<number, number>>();
+
   for (const entry of wmsRows) {
-    const productNo = entry.data.productNo.trim();
-    const upp = entry.data.skuUnitQty;
-    if (productNo && Number.isInteger(upp) && (upp ?? 0) > 0 && !map.has(productNo)) {
-      map.set(productNo, upp as number);
+    const skuKey = normalizeSkuKey(entry.data.productNo);
+    const upp = normalizePositiveUpp(entry.data.skuUnitQty);
+    if (!skuKey || upp === undefined) continue;
+
+    let freq = countsBySku.get(skuKey);
+    if (!freq) {
+      freq = new Map<number, number>();
+      countsBySku.set(skuKey, freq);
+    }
+    freq.set(upp, (freq.get(upp) ?? 0) + 1);
+  }
+
+  const map = new Map<string, number>();
+  for (const [skuKey, freq] of countsBySku.entries()) {
+    let bestUpp: number | undefined;
+    let bestCount = -1;
+    for (const [upp, count] of freq.entries()) {
+      if (count > bestCount || (count === bestCount && (bestUpp === undefined || upp > bestUpp))) {
+        bestUpp = upp;
+        bestCount = count;
+      }
+    }
+    if (bestUpp !== undefined) {
+      map.set(skuKey, bestUpp);
     }
   }
   return map;
@@ -66,14 +107,13 @@ export function resolveInboundUpp(
   rowUpp: number | undefined,
   wmsUppMap?: ReadonlyMap<string, number>,
 ): number | undefined {
-  if (typeof rowUpp === "number" && Number.isInteger(rowUpp) && rowUpp > 0) {
-    return rowUpp;
+  const normalizedRowUpp = normalizePositiveUpp(rowUpp);
+  if (normalizedRowUpp !== undefined) {
+    return normalizedRowUpp;
   }
-  const fromWms = wmsUppMap?.get(productNo.trim());
-  if (typeof fromWms === "number" && Number.isInteger(fromWms) && fromWms > 0) {
-    return fromWms;
-  }
-  return undefined;
+  const trimmed = productNo.trim();
+  const fromWms = wmsUppMap?.get(trimmed.toUpperCase()) ?? wmsUppMap?.get(trimmed);
+  return normalizePositiveUpp(fromWms);
 }
 
 /**

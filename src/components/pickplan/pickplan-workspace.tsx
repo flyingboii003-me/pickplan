@@ -19,6 +19,7 @@ import {
   WMS_REQUIRED_COLUMNS,
   type IndexedImportRow,
 } from "@/modules/import";
+import { resolveInboundUpp, splitQtyByUpp } from "@/modules/inbound";
 import {
   validateInboundImport,
   validateOutboundImport,
@@ -53,26 +54,6 @@ const OUTBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanOutboundRow>[] = [
   },
 ];
 
-const INBOUND_PREVIEW_COLUMNS: readonly PreviewColumn<PlanInboundRow>[] = [
-  { header: "RO No", render: (row) => row.roNo },
-  { header: "Customer Name", render: (row) => row.customerName },
-  { header: "Product No", render: (row) => row.productNo },
-  { header: "Product Name", render: (row) => row.productName },
-  {
-    header: "Qty",
-    alignRight: true,
-    render: (row) => (Number.isFinite(row.qty) ? row.qty : "-"),
-  },
-  {
-    header: "UPP",
-    alignRight: true,
-    render: (row) =>
-      typeof row.skuUnitQty === "number" && Number.isFinite(row.skuUnitQty)
-        ? row.skuUnitQty
-        : "WMS",
-  },
-];
-
 export function PickplanWorkspace() {
   const {
     wmsRows,
@@ -83,6 +64,7 @@ export function PickplanWorkspace() {
     inboundPlans,
     inboundRows,
     inboundValidation,
+    wmsUppMap,
     crossValidation,
     stockResult,
     shipments,
@@ -94,6 +76,47 @@ export function PickplanWorkspace() {
     commitOutboundImport,
     commitInboundImport,
   } = usePickplan();
+
+  const inboundPreviewColumns: readonly PreviewColumn<PlanInboundRow>[] = [
+    { header: "Contact Order No", render: (row) => row.roNo },
+    { header: "Product No", render: (row) => row.productNo },
+    { header: "Product Name", render: (row) => row.productName },
+    {
+      header: "Qty",
+      alignRight: true,
+      render: (row) => (Number.isFinite(row.qty) ? row.qty : "-"),
+    },
+    {
+      header: "SKU Unit Qty (WMS)",
+      alignRight: true,
+      render: (row) => {
+        const upp = resolveInboundUpp(row.productNo, row.skuUnitQty, wmsUppMap);
+        if (!upp) return "Belum ada";
+        const pallets = splitQtyByUpp(row.qty, upp).length;
+        return `${upp} (${pallets} pl)`;
+      },
+    },
+  ];
+
+  const inboundUppStats = (() => {
+    const distinctSkus = new Map<string, number | undefined>();
+    for (const entry of inboundRows) {
+      const sku = entry.data.productNo.trim();
+      if (!sku) continue;
+      if (!distinctSkus.has(sku)) {
+        distinctSkus.set(sku, resolveInboundUpp(sku, entry.data.skuUnitQty, wmsUppMap));
+      }
+    }
+    const missingSkus: string[] = [];
+    for (const [sku, upp] of distinctSkus.entries()) {
+      if (!upp) missingSkus.push(sku);
+    }
+    return {
+      totalSkus: distinctSkus.size,
+      matchedSkus: distinctSkus.size - missingSkus.length,
+      missingSkus,
+    };
+  })();
 
   const [wmsSaving, setWmsSaving] = useState(false);
   const [wmsStatus, setWmsStatus] = useState<string | null>(null);
@@ -212,7 +235,7 @@ export function PickplanWorkspace() {
     try {
       const result = await commitInboundImport(rows, validation);
       setInboundStatus(
-        `Tersimpan: ${result.addedCount} RO baru ditambahkan, ${result.updatedCount} diperbarui (total ${result.totalPlans} RO aktif).`,
+        `Tersimpan: ${result.addedCount} order inbound baru ditambahkan, ${result.updatedCount} diperbarui (total ${result.totalPlans} order aktif).`,
       );
     } catch (error) {
       setInboundStatus(null);
@@ -364,34 +387,50 @@ export function PickplanWorkspace() {
       <DataImportPanel
         title="Plan Inbound"
         requiredColumns={INBOUND_REQUIRED_COLUMNS}
-        previewColumns={INBOUND_PREVIEW_COLUMNS}
-        pastePlaceholder={"RO No\tCustomer No\tCustomer Name\tProduct No\tProduct Name\tQty\tSKU Unit Qty"}
+        previewColumns={inboundPreviewColumns}
+        pastePlaceholder={"Contact Order No\tProduct No\tProduct Name\tQty"}
         downloadTemplateColumns={INBOUND_TEMPLATE_COLUMNS}
         initialRows={inboundRows}
         initialValidation={inboundValidation}
         statusMessage={
           inboundStatus ??
           (inboundPlans.length > 0
-            ? `${inboundPlans.length} RO inbound tersimpan. SKU Unit Qty (UPP) opsional — otomatis membaca UPP dari WMS jika dikosongkan.`
-            : "Unduh template Excel untuk mengisi RO No, Customer Name, Product No, Product Name, Qty, dan informasi opsional (UPP, Tanggal, Pengirim, No Container, dll).")
+            ? `${inboundPlans.length} order inbound tersimpan. Pembagian pallet otomatis memakai SKU Unit Qty dari Stock WMS (${inboundUppStats.matchedSkus}/${inboundUppStats.totalSkus} SKU cocok).`
+            : "Unduh template Excel dengan kolom Contact Order No, Product No, Product Name, dan Qty. Pembagian pallet otomatis mengikuti SKU Unit Qty di Stock WMS.")
         }
         saveError={inboundSaveError}
         isSaving={inboundSaving}
         controls={
-          inboundPlans.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/inbound/gr">
-                <Button type="button" size="sm" variant="outline">
-                  Buka GR (Goods Received)
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              </Link>
-              <Link href="/inbound/putaway">
-                <Button type="button" size="sm" variant="outline">
-                  Buka Putaway
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              </Link>
+          inboundPlans.length > 0 || inboundUppStats.missingSkus.length > 0 ? (
+            <div className="space-y-2.5">
+              {inboundUppStats.missingSkus.length > 0 && (
+                <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
+                  <strong>{inboundUppStats.missingSkus.length} SKU</strong> belum
+                  memiliki <strong>SKU Unit Qty</strong> di Stock WMS aktif:{" "}
+                  <span className="font-mono">
+                    {inboundUppStats.missingSkus.slice(0, 8).join(", ")}
+                    {inboundUppStats.missingSkus.length > 8
+                      ? ` (+${inboundUppStats.missingSkus.length - 8} lainnya)`
+                      : ""}
+                  </span>
+                </div>
+              )}
+              {inboundPlans.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href="/inbound/gr">
+                    <Button type="button" size="sm" variant="outline">
+                      Buka GR (Goods Received)
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                  <Link href="/inbound/putaway">
+                    <Button type="button" size="sm" variant="outline">
+                      Buka Putaway
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                </div>
+              )}
             </div>
           ) : null
         }

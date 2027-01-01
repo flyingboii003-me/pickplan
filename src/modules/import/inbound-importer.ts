@@ -14,34 +14,24 @@ import {
 } from "./tabular-parser";
 
 export const INBOUND_REQUIRED_COLUMNS = [
-  "RO No",
-  "Customer Name",
+  "Contact Order No",
   "Product No",
   "Product Name",
   "Qty",
 ] as const;
 
 export const INBOUND_TEMPLATE_COLUMNS = [
-  "RO No",
-  "Customer No",
-  "Customer Name",
+  "Contact Order No",
   "Product No",
   "Product Name",
   "Qty",
-  "SKU Unit Qty",
-  "Tanggal",
-  "Pengirim",
-  "No Aju Ra",
-  "No Container",
-  "No Seal",
-  "No Polisi",
 ] as const;
 
 export function mapPlanInbound(
   tabular: ParsedTabularData,
 ): TabularImportResult<PlanInboundRow> {
   return mapTabularRows(tabular, INBOUND_REQUIRED_COLUMNS, (row, lookup) => ({
-    roNo: readCell(row, lookup, "RO No"),
+    roNo: readCell(row, lookup, "Contact Order No"),
     customerNo: readOptionalCell(row, lookup, "Customer No"),
     customerName: readCell(row, lookup, "Customer Name"),
     productNo: readCell(row, lookup, "Product No"),

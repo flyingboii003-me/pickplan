@@ -228,7 +228,7 @@ export async function upsertInboundPlans(
 
         const headerUpdates = {
           customerNo: cleanText(first.customerNo, 64),
-          customerName: cleanText(first.customerName, 160) || "Customer",
+          customerName: cleanText(first.customerName, 160) || "—",
           planDate: cleanText(first.planDate, 40),
           sender: cleanText(first.sender, 120),
           ajuRaNo: cleanText(first.ajuRaNo, 80),

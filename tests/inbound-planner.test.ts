@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { importInboundFromText } from "../src/modules/import/inbound-importer";
+import {
+  importInboundFromText,
+  INBOUND_REQUIRED_COLUMNS,
+  INBOUND_TEMPLATE_COLUMNS,
+} from "../src/modules/import/inbound-importer";
 import {
   buildInboundPalletDraftLines,
   buildPutawayFormGroups,
@@ -12,11 +16,26 @@ import {
 import { validateInboundImport } from "../src/modules/validation/inbound-validator";
 
 describe("inbound importer & validator", () => {
-  it("parses valid Plan Inbound tab-separated rows with optional UPP & header meta", () => {
+  it("uses exact 4-column template: Contact Order No, Product No, Product Name, Qty", () => {
+    assert.deepEqual(INBOUND_REQUIRED_COLUMNS, [
+      "Contact Order No",
+      "Product No",
+      "Product Name",
+      "Qty",
+    ]);
+    assert.deepEqual(INBOUND_TEMPLATE_COLUMNS, [
+      "Contact Order No",
+      "Product No",
+      "Product Name",
+      "Qty",
+    ]);
+  });
+
+  it("parses valid 4-column Plan Inbound tab-separated rows", () => {
     const tsv = [
-      "RO No\tCustomer No\tCustomer Name\tProduct No\tProduct Name\tQty\tSKU Unit Qty\tTanggal\tNo Container",
-      "8691038\tC001\tPT Softex Indonesia\t11BEXL0063800003\tSweety Bronze Pants Dry X-pert XL 6x38s UP3\t224\t16\t18/05/2026\tCONT-01",
-      "8691038\tC001\tPT Softex Indonesia\t11BEXL0082400003\tSweety Bronze Pants Dry X-pert XL 8x24s UP3\t256\t32\t18/05/2026\tCONT-01",
+      "Contact Order No\tProduct No\tProduct Name\tQty",
+      "8691038\t11BEXL0063800003\tSweety Bronze Pants Dry X-pert XL 6x38s UP3\t224",
+      "8691038\t11BEXL0082400003\tSweety Bronze Pants Dry X-pert XL 8x24s UP3\t256",
     ].join("\n");
 
     const imported = importInboundFromText(tsv);
@@ -24,8 +43,7 @@ describe("inbound importer & validator", () => {
     assert.equal(imported.rows.length, 2);
     assert.equal(imported.rows[0].data.roNo, "8691038");
     assert.equal(imported.rows[0].data.qty, 224);
-    assert.equal(imported.rows[0].data.skuUnitQty, 16);
-    assert.equal(imported.rows[0].data.containerNo, "CONT-01");
+    assert.equal(imported.rows[0].data.skuUnitQty, undefined);
 
     const validation = validateInboundImport(imported);
     assert.equal(validation.isValidStructure, true);
@@ -33,7 +51,7 @@ describe("inbound importer & validator", () => {
     assert.equal(validation.issues.length, 0);
   });
 
-  it("reports missing required columns and invalid qty/UPP", () => {
+  it("reports missing required columns, empty Contact Order No, invalid qty/UPP, and duplicate SKU", () => {
     const missing = importInboundFromText("RO No\tQty\n8691038\t10");
     const missingValidation = validateInboundImport(missing);
     assert.equal(missingValidation.isValidStructure, false);
@@ -41,14 +59,16 @@ describe("inbound importer & validator", () => {
 
     const invalid = importInboundFromText(
       [
-        "RO No\tCustomer Name\tProduct No\tProduct Name\tQty\tSKU Unit Qty",
-        "8691038\tCustomer A\tSKU-1\tItem 1\t0\t12.5",
-        "8691038\tCustomer A\tSKU-1\tItem 1\t10\t5",
+        "Contact Order No\tProduct No\tProduct Name\tQty\tSKU Unit Qty",
+        "\tSKU-1\tItem 1\t0\t12.5",
+        "8691038\tSKU-1\tItem 1\t10\t5",
+        "8691038\tSKU-1\tItem 1\t20\t5",
       ].join("\n"),
     );
     const validation = validateInboundImport(invalid);
     assert.equal(validation.isValidStructure, true);
     assert.equal(validation.hasErrors, true);
+    assert.ok(validation.issues.some((issue) => issue.code === "EMPTY_CONTACT_ORDER_NO"));
     assert.ok(validation.issues.some((issue) => issue.code === "INVALID_QTY"));
     assert.ok(validation.issues.some((issue) => issue.code === "INVALID_SKU_UNIT_QTY"));
     assert.ok(
@@ -65,12 +85,14 @@ describe("inbound UPP planner", () => {
     assert.deepEqual(splitQtyByUpp(0, 16), []);
   });
 
-  it("falls back to WMS SKU Unit Qty when inbound row UPP is empty", () => {
+  it("matches WMS SKU Unit Qty case-insensitively, handles .00 floats, and picks the most frequent UPP", () => {
     const wmsUppMap = buildWmsUppMap([
-      { data: { productNo: "SKU-A", skuUnitQty: 24 } },
+      { data: { productNo: "SKU-A", skuUnitQty: 12 } },
+      { data: { productNo: "sku-a", skuUnitQty: 24.0 } },
+      { data: { productNo: "SKU-A ", skuUnitQty: 24 } },
       { data: { productNo: "SKU-B", skuUnitQty: undefined } },
     ]);
-    assert.equal(resolveInboundUpp("SKU-A", undefined, wmsUppMap), 24);
+    assert.equal(resolveInboundUpp("sku-a", undefined, wmsUppMap), 24);
     assert.equal(resolveInboundUpp("SKU-A", 16, wmsUppMap), 16);
     assert.equal(resolveInboundUpp("SKU-B", undefined, wmsUppMap), undefined);
   });
@@ -79,21 +101,21 @@ describe("inbound UPP planner", () => {
     const rows = [
       {
         roNo: "8691038",
-        customerName: "PT Softex",
+        customerName: "",
         productNo: "SKU-1",
         productName: "Item Satu",
         qty: 36,
-        skuUnitQty: 16,
       },
       {
         roNo: "8691038",
-        customerName: "PT Softex",
+        customerName: "",
         productNo: "SKU-2",
         productName: "Item Dua",
         qty: 64,
       },
     ];
     const wmsUppMap = buildWmsUppMap([
+      { data: { productNo: "sku-1", skuUnitQty: 16 } },
       { data: { productNo: "SKU-2", skuUnitQty: 32 } },
     ]);
 
