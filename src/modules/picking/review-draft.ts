@@ -445,7 +445,10 @@ export function filterAndSortRowsForPrint(
   const filtered = rows.filter((row) => {
     if (scope === "combined") return true;
     if (scope === "level-1") return isLevelOneOrStagingLocation(row.location);
-    return isLevelTwoOrAboveLocation(row.location);
+    return (
+      isLevelTwoOrAboveLocation(row.location) ||
+      row.location.locationType === "staging"
+    );
   });
 
   return filtered

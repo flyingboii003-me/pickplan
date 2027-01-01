@@ -195,7 +195,7 @@ test("groupReviewRowsByShipment groups by shipment number and keeps staging clos
   );
 });
 
-test("filterAndSortRowsForPrint separates Level 1/Staging from Level 2+ and sorts flat by staging proximity", () => {
+test("filterAndSortRowsForPrint includes Staging in both Level 1 and Level 2+ when present and sorts flat by staging proximity", () => {
   const rows = createReviewDraftRows([
     makeAllocation("SO-2", "SKU-A", "NK-01-03", 4),
     makeAllocation("SO-1", "SKU-B", "DN-01-01", 2),
@@ -219,6 +219,17 @@ test("filterAndSortRowsForPrint separates Level 1/Staging from Level 2+ and sort
   const levelTwoPlus = filterAndSortRowsForPrint(rows, "level-2-plus");
   assert.deepEqual(
     levelTwoPlus.map((row) => `${row.locationNo}:${row.contactOrderNo}`),
+    ["STG-A-001:SO-3", "NK-01-03:SO-2", "LN-02-02:SO-2"],
+  );
+
+  const levelTwoPlusWithoutStaging = filterAndSortRowsForPrint(
+    rows.filter((row) => row.location.locationType !== "staging"),
+    "level-2-plus",
+  );
+  assert.deepEqual(
+    levelTwoPlusWithoutStaging.map(
+      (row) => `${row.locationNo}:${row.contactOrderNo}`,
+    ),
     ["NK-01-03:SO-2", "LN-02-02:SO-2"],
   );
 

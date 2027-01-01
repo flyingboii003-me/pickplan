@@ -870,12 +870,6 @@ export function ReviewWorkspace({ reviewId }: ReviewWorkspaceProps) {
         customerNo={savedReviewSnapshot.customerNo}
         customerName={savedReviewSnapshot.customerName}
         selectedOrderNos={savedReviewSnapshot.selectedOrderNos}
-        clusterZones={
-          savedReviewSnapshot.recommendation.recommendation.clusterZones
-        }
-        mainPairIndex={
-          savedReviewSnapshot.recommendation.recommendation.mainPairIndex
-        }
         rows={activePrintRows}
         printedAt={printedAt}
       />

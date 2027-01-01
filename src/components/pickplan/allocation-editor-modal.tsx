@@ -56,6 +56,13 @@ function getSourceFieldSummary(
   return values.length > 0 ? values.join(", ") : "—";
 }
 
+function formatSkuUnitQty(value?: number): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 4,
+  }).format(value);
+}
+
 function ReadOnlyField({
   label,
   value,
@@ -631,6 +638,9 @@ export function AllocationEditorModal({
                         <th className="px-2.5 py-2 text-center">Level</th>
                         <th className="px-2.5 py-2">Location No</th>
                         <th className="px-2.5 py-2">Product No</th>
+                        <th className="whitespace-nowrap px-2.5 py-2 text-right">
+                          SKU Unit Qty
+                        </th>
                         <th className="px-2.5 py-2 text-right">Sisa Qty</th>
                         <th className="px-2.5 py-2 text-right">PI Plan Qty</th>
                         <th className="bg-primary/15 px-2.5 py-2 text-right text-primary">
@@ -705,6 +715,9 @@ export function AllocationEditorModal({
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
                               {selectedProductNo}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-foreground">
+                              {formatSkuUnitQty(option.group.skuUnitQty)}
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-semibold tabular-nums text-foreground">
                               {option.remainingQty <= 0

@@ -9,8 +9,6 @@ interface PickingListPrintProps {
   customerNo: string;
   customerName: string;
   selectedOrderNos: readonly string[];
-  clusterZones: readonly string[];
-  mainPairIndex: number;
   rows: readonly ReviewAllocationRow[];
   printedAt: string;
 }
@@ -23,7 +21,9 @@ function getScopeLabel(
     return hasStagingRows ? "Rak Level 1 & Staging" : "Rak Level 1";
   }
   if (scope === "level-2-plus") {
-    return "Rak Level 2 ke Atas";
+    return hasStagingRows
+      ? "Rak Level 2 ke Atas & Staging"
+      : "Rak Level 2 ke Atas";
   }
   return "Gabungan (Level 1, Staging & Level 2+)";
 }
@@ -34,8 +34,6 @@ export function PickingListPrint({
   customerNo,
   customerName,
   selectedOrderNos,
-  clusterZones,
-  mainPairIndex,
   rows,
   printedAt,
 }: PickingListPrintProps) {
@@ -67,10 +65,6 @@ export function PickingListPrint({
             <h1 className="text-xl font-bold tracking-tight text-black">
               Picking List — {scopeLabel}
             </h1>
-            <p className="mt-0.5 text-xs text-neutral-700">
-              Dokumen operasional picking outbound gudang (urut lokasi terdekat
-              staging)
-            </p>
           </div>
           <div className="text-right text-xs text-neutral-800">
             {referenceCode && (
@@ -79,9 +73,6 @@ export function PickingListPrint({
               </p>
             )}
             <p>Tanggal cetak: {printedAt}</p>
-            <p className="mt-0.5 font-mono">
-              Cluster: Pair {mainPairIndex} ({clusterZones.join(", ")})
-            </p>
           </div>
         </div>
 
