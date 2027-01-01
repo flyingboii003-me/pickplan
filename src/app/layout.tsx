@@ -3,8 +3,9 @@ import { AppShell } from "@/components/layout/app-shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pickplan",
-  description: "Aplikasi rekomendasi picking untuk proses outbound gudang.",
+  title: "Strato - Digital Warehouse Hub",
+  description:
+    "Platform manajemen gudang digital untuk proses Inbound, Stock WMS, dan Outbound.",
 };
 
 export default function RootLayout({

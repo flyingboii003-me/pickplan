@@ -8,12 +8,6 @@ export interface PlanInboundRow {
   productName: string;
   qty: number;
   skuUnitQty?: number;
-  planDate?: string;
-  sender?: string;
-  ajuRaNo?: string;
-  containerNo?: string;
-  sealNo?: string;
-  policeNo?: string;
 }
 
 export interface InboundGrPalletLine {
@@ -29,28 +23,18 @@ export interface InboundGrPalletLine {
   remark: string;
   received: boolean;
   locationNo: string;
+  wmsSyncedQty?: number;
+  wmsSyncedLocationNo?: string;
+  wmsSyncedAt?: string;
 }
 
-export interface InboundPlanHeaderMeta {
-  planDate: string;
-  sender: string;
-  ajuRaNo: string;
-  containerNo: string;
-  sealNo: string;
-  policeNo: string;
-  entryTime: string;
-  unloadStartTime: string;
-  unloadEndTime: string;
-  grTime: string;
-  shift: string;
-}
-
-export interface InboundPlanRecord extends InboundPlanHeaderMeta {
+export interface InboundPlanRecord {
   id: string;
   roNo: string;
   customerNo: string;
   customerName: string;
   status: InboundStatus;
+  shift: string;
   skuCount: number;
   totalQty: number;
   palletCount: number;

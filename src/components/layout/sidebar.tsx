@@ -80,7 +80,7 @@ export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
         <div className="flex h-[68px] items-center justify-between border-b border-sidebar-border px-4">
           <Link
             href="/"
-            aria-label="Pickplan beranda"
+            aria-label="Strato beranda"
             onClick={onCloseMobile}
             className={cn("flex items-center gap-2.5", isCollapsed && "mx-auto")}
           >
@@ -90,10 +90,10 @@ export function Sidebar({ isOpen, isCollapsed, onCloseMobile }: SidebarProps) {
             {!isCollapsed && (
               <div className="min-w-0">
                 <p className="truncate text-[15px] font-bold leading-none text-foreground">
-                  Pickplan
+                  Strato
                 </p>
-                <p className="mt-1 truncate text-2xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  Outbound WMS
+                <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Digital Warehouse Hub
                 </p>
               </div>
             )}

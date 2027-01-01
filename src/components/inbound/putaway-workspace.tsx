@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  CheckCircle2,
   FileSpreadsheet,
   MapPin,
   Printer,
   Save,
   Warehouse,
+  X,
 } from "lucide-react";
 import { usePickplan } from "@/components/pickplan/pickplan-provider";
 import {
@@ -26,6 +28,7 @@ import { formatNumber } from "@/lib/format";
 import {
   buildInboundPalletDraftLines,
   getInboundStatusLabel,
+  type PutawayStockSyncSummary,
 } from "@/modules/inbound";
 import type { InboundGrPalletLine, InboundPlanRecord } from "@/types";
 import { PutawayFormPrint } from "./putaway-form-print";
@@ -67,6 +70,7 @@ function PutawayPlanEditor({
   suggestedLocations,
   wmsOccupiedByLocation,
   onSave,
+  onClose,
   onPrint,
 }: {
   plan: InboundPlanRecord;
@@ -76,7 +80,8 @@ function PutawayPlanEditor({
   onSave: (payload: {
     grLines: InboundGrPalletLine[];
     shift: string;
-  }) => Promise<void>;
+  }) => Promise<PutawayStockSyncSummary | null>;
+  onClose: () => void;
   onPrint: (
     docType: "putaway" | "unloading",
     shift: string,
@@ -176,10 +181,13 @@ function PutawayPlanEditor({
     setFeedback(null);
     setIsSaving(true);
     try {
-      await onSave({ grLines: lines, shift });
+      const sync = await onSave({ grLines: lines, shift });
+      const syncNote = sync?.hasStockChange
+        ? ` Stock WMS diperbarui otomatis (${sync.addedQty > 0 ? `+${formatNumber(sync.addedQty)} krt` : ""}${sync.addedQty > 0 && sync.removedQty > 0 ? ", " : ""}${sync.removedQty > 0 ? `-${formatNumber(sync.removedQty)} krt` : ""}).`
+        : " Stock WMS sudah sinkron.";
       setFeedback({
         type: "success",
-        text: `Lokasi putaway RO ${plan.roNo} berhasil disimpan (${totalAssigned}/${lines.length} pallet terisi).`,
+        text: `Lokasi putaway RO ${plan.roNo} berhasil disimpan (${totalAssigned}/${lines.length} pallet terisi).${syncNote}`,
       });
     } catch (error) {
       setFeedback({
@@ -231,6 +239,16 @@ function PutawayPlanEditor({
             >
               <Printer className="h-3.5 w-3.5" />
               Print Putaway Form
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onClose}
+              disabled={isSaving}
+            >
+              <X className="h-3.5 w-3.5" />
+              Tutup
             </Button>
           </div>
         </CardHeader>
@@ -408,10 +426,20 @@ export function PutawayWorkspace() {
     saveInboundPutaway,
   } = usePickplan();
   const [selectedId, setSelectedId] = useState<string>("");
+  const [successAlert, setSuccessAlert] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
   const [printState, setPrintState] = useState<{
     docType: "putaway" | "unloading";
     plan: InboundPlanRecord;
   } | null>(null);
+
+  useEffect(() => {
+    if (!successAlert) return;
+    const timer = window.setTimeout(() => setSuccessAlert(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [successAlert]);
 
   const sortedPlans = useMemo(() => {
     const rank = (status: InboundPlanRecord["status"]) => {
@@ -469,11 +497,8 @@ export function PutawayWorkspace() {
   }, [wmsRows]);
 
   const activePlan = useMemo(() => {
-    if (selectedId) {
-      const match = sortedPlans.find((plan) => plan.id === selectedId);
-      if (match) return match;
-    }
-    return sortedPlans[0] ?? null;
+    if (!selectedId) return null;
+    return sortedPlans.find((plan) => plan.id === selectedId) ?? null;
   }, [sortedPlans, selectedId]);
 
   function triggerPrint(
@@ -612,7 +637,26 @@ export function PutawayWorkspace() {
                 wmsUppMap={wmsUppMap}
                 suggestedLocations={suggestedLocations}
                 wmsOccupiedByLocation={wmsOccupiedByLocation}
-                onSave={(payload) => saveInboundPutaway(activePlan.id, payload)}
+                onSave={async (payload) => {
+                  const sync = await saveInboundPutaway(activePlan.id, payload);
+                  const assignedCount = payload.grLines.filter(
+                    (line) => line.locationNo.trim().length > 0,
+                  ).length;
+                  const allDone =
+                    payload.grLines.length > 0 &&
+                    assignedCount === payload.grLines.length;
+                  const stockNote = sync?.hasStockChange
+                    ? ` Stock WMS otomatis diperbarui (${sync.addedQty > 0 ? `+${formatNumber(sync.addedQty)} krt` : ""}${sync.addedQty > 0 && sync.removedQty > 0 ? ", " : ""}${sync.removedQty > 0 ? `-${formatNumber(sync.removedQty)} krt` : ""}).`
+                    : " Stock WMS sudah sinkron tanpa perubahan baru.";
+                  setSuccessAlert({
+                    title: allDone
+                      ? "Putaway Selesai & Disimpan"
+                      : "Lokasi Putaway Berhasil Disimpan",
+                    message: `RO ${activePlan.roNo} (${assignedCount}/${payload.grLines.length} pallet terisi).${stockNote}`,
+                  });
+                  return sync;
+                }}
+                onClose={() => setSelectedId("")}
                 onPrint={(docType, shift, lines) =>
                   triggerPrint(docType, activePlan, shift, lines)
                 }
@@ -621,6 +665,33 @@ export function PutawayWorkspace() {
           </>
         )}
       </div>
+
+      {successAlert && (
+        <div
+          role="alert"
+          className="fixed bottom-5 right-5 z-[80] flex max-w-sm items-start gap-3 rounded-xl border border-success/40 bg-card px-4 py-3.5 shadow-modal print:hidden"
+        >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/15 text-success">
+            <CheckCircle2 className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="text-xs font-bold text-foreground">
+              {successAlert.title}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {successAlert.message}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessAlert(null)}
+            aria-label="Tutup notifikasi"
+            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {printState?.docType === "putaway" && (
         <PutawayFormPrint plan={printState.plan} wmsUppMap={wmsUppMap} />

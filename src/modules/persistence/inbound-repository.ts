@@ -3,6 +3,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   limit,
@@ -22,12 +23,24 @@ import {
 } from "@/modules/picking";
 import type {
   InboundGrPalletLine,
-  InboundPlanHeaderMeta,
   InboundPlanRecord,
   InboundStatus,
   PlanInboundRow,
 } from "@/types";
 import { TEAM_ID, type PersistenceActor } from "./firestore-repository";
+
+export const OBSOLETE_INBOUND_HEADER_FIELDS = [
+  "planDate",
+  "sender",
+  "ajuRaNo",
+  "containerNo",
+  "sealNo",
+  "policeNo",
+  "entryTime",
+  "unloadStartTime",
+  "unloadEndTime",
+  "grTime",
+] as const;
 
 const BATCH_WRITE_LIMIT = 40;
 const MAX_INBOUND_PLANS = 200;
@@ -87,6 +100,21 @@ function sanitizeGrLines(lines: readonly InboundGrPalletLine[]): InboundGrPallet
     if (typeof line.upp === "number" && Number.isInteger(line.upp) && line.upp > 0) {
       cleaned.upp = line.upp;
     }
+    if (
+      typeof line.wmsSyncedQty === "number" &&
+      Number.isFinite(line.wmsSyncedQty) &&
+      line.wmsSyncedQty > 0
+    ) {
+      cleaned.wmsSyncedQty = Math.round(line.wmsSyncedQty);
+    }
+    const syncedLoc = cleanText(line.wmsSyncedLocationNo, 64).toUpperCase();
+    if (syncedLoc) {
+      cleaned.wmsSyncedLocationNo = syncedLoc;
+    }
+    const syncedAt = cleanText(line.wmsSyncedAt, 40);
+    if (syncedAt) {
+      cleaned.wmsSyncedAt = syncedAt;
+    }
     return cleaned;
   });
 }
@@ -115,6 +143,19 @@ function docToInboundPlanRecord(
         remark: String(line.remark ?? ""),
         received: Boolean(line.received),
         locationNo: String(line.locationNo ?? ""),
+        wmsSyncedQty:
+          typeof line.wmsSyncedQty === "number" && line.wmsSyncedQty > 0
+            ? line.wmsSyncedQty
+            : undefined,
+        wmsSyncedLocationNo:
+          typeof line.wmsSyncedLocationNo === "string" &&
+          line.wmsSyncedLocationNo.trim()
+            ? line.wmsSyncedLocationNo.trim().toUpperCase()
+            : undefined,
+        wmsSyncedAt:
+          typeof line.wmsSyncedAt === "string" && line.wmsSyncedAt.trim()
+            ? line.wmsSyncedAt.trim()
+            : undefined,
       }))
     : [];
 
@@ -124,16 +165,6 @@ function docToInboundPlanRecord(
     customerNo: String(data.customerNo ?? ""),
     customerName: String(data.customerName ?? ""),
     status: normalizeStatus(data.status),
-    planDate: String(data.planDate ?? ""),
-    sender: String(data.sender ?? ""),
-    ajuRaNo: String(data.ajuRaNo ?? ""),
-    containerNo: String(data.containerNo ?? ""),
-    sealNo: String(data.sealNo ?? ""),
-    policeNo: String(data.policeNo ?? ""),
-    entryTime: String(data.entryTime ?? ""),
-    unloadStartTime: String(data.unloadStartTime ?? ""),
-    unloadEndTime: String(data.unloadEndTime ?? ""),
-    grTime: String(data.grTime ?? ""),
     shift: String(data.shift ?? ""),
     skuCount: Number(data.skuCount ?? 0),
     totalQty: Number(data.totalQty ?? 0),
@@ -229,12 +260,6 @@ export async function upsertInboundPlans(
         const headerUpdates = {
           customerNo: cleanText(first.customerNo, 64),
           customerName: cleanText(first.customerName, 160) || "—",
-          planDate: cleanText(first.planDate, 40),
-          sender: cleanText(first.sender, 120),
-          ajuRaNo: cleanText(first.ajuRaNo, 80),
-          containerNo: cleanText(first.containerNo, 80),
-          sealNo: cleanText(first.sealNo, 80),
-          policeNo: cleanText(first.policeNo, 40),
           skuCount: skus.length,
           totalQty,
           rowCount: roRows.length,
@@ -255,10 +280,6 @@ export async function upsertInboundPlans(
             teamId: TEAM_ID,
             roNo: cleanText(roNo, 80),
             ...headerUpdates,
-            entryTime: "",
-            unloadStartTime: "",
-            unloadEndTime: "",
-            grTime: "",
             shift: "",
             status: "planned" as InboundStatus,
             palletCount: 0,
@@ -285,10 +306,10 @@ export async function upsertInboundPlans(
 export async function saveInboundGrRemote(
   inboundId: string,
   payload: {
-    header: InboundPlanHeaderMeta;
     grLines: readonly InboundGrPalletLine[];
     markCompleted: boolean;
     alreadyCompleted: boolean;
+    preservePutawayStatus?: boolean;
   },
   actor: PersistenceActor,
 ): Promise<{
@@ -303,26 +324,17 @@ export async function saveInboundGrRemote(
   const putawayPalletCount = sanitizedLines.filter(
     (line) => line.locationNo.trim().length > 0,
   ).length;
-  const nextStatus: InboundStatus = payload.markCompleted
-    ? "gr_completed"
-    : "planned";
+  const nextStatus: InboundStatus = payload.preservePutawayStatus
+    ? "putaway_completed"
+    : payload.markCompleted
+      ? "gr_completed"
+      : "planned";
 
   const updateBody: Record<string, unknown> = {
     status: nextStatus,
     grLines: sanitizeForFirestore(sanitizedLines),
     palletCount: sanitizedLines.length,
     putawayPalletCount,
-    planDate: cleanText(payload.header.planDate, 40),
-    sender: cleanText(payload.header.sender, 120),
-    ajuRaNo: cleanText(payload.header.ajuRaNo, 80),
-    containerNo: cleanText(payload.header.containerNo, 80),
-    sealNo: cleanText(payload.header.sealNo, 80),
-    policeNo: cleanText(payload.header.policeNo, 40),
-    entryTime: cleanText(payload.header.entryTime, 40),
-    unloadStartTime: cleanText(payload.header.unloadStartTime, 40),
-    unloadEndTime: cleanText(payload.header.unloadEndTime, 40),
-    grTime: cleanText(payload.header.grTime, 40),
-    shift: cleanText(payload.header.shift, 40),
     updatedBy: actor.uid,
     updatedByUsername: actor.username,
     updatedAt: serverTimestamp(),
@@ -411,6 +423,45 @@ export async function saveInboundPutawayRemote(
     updatedAt: nowIso,
     putawayCompletedAt: shouldSetCompletedAt ? nowIso : undefined,
   };
+}
+
+export async function cleanupObsoleteInboundHeaderFields(
+  actor: PersistenceActor,
+): Promise<number> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, "inboundPlans"),
+        where("teamId", "==", TEAM_ID),
+        limit(MAX_INBOUND_PLANS),
+      ),
+    );
+    const docsToClean = snap.docs.filter((planDoc) => {
+      const data = planDoc.data() as Record<string, unknown>;
+      return OBSOLETE_INBOUND_HEADER_FIELDS.some((field) => field in data);
+    });
+    if (docsToClean.length === 0) return 0;
+
+    for (const group of chunkArray(docsToClean, BATCH_WRITE_LIMIT)) {
+      const batch = writeBatch(db);
+      for (const planDoc of group) {
+        const updateData: Record<string, unknown> = {
+          updatedBy: actor.uid,
+          updatedByUsername: actor.username,
+          updatedAt: serverTimestamp(),
+        };
+        for (const field of OBSOLETE_INBOUND_HEADER_FIELDS) {
+          updateData[field] = deleteField();
+        }
+        batch.update(planDoc.ref, updateData);
+      }
+      await batch.commit();
+    }
+    return docsToClean.length;
+  } catch (error) {
+    console.warn("Gagal membersihkan field header lama pada inboundPlans:", error);
+    return 0;
+  }
 }
 
 export async function deleteInboundPlanRemote(inboundId: string): Promise<void> {

@@ -9,6 +9,8 @@ import {
   ClipboardCheck,
   Copy,
   FileSpreadsheet,
+  Lock,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
@@ -38,7 +40,6 @@ import {
 import { normalizeLotKey } from "@/modules/persistence";
 import type {
   InboundGrPalletLine,
-  InboundPlanHeaderMeta,
   InboundPlanRecord,
   MasterLotRecord,
 } from "@/types";
@@ -58,22 +59,6 @@ function getStatusBadgeVariant(
   if (status === "putaway_completed") return "success";
   if (status === "gr_completed") return "info";
   return "secondary";
-}
-
-function getInitialHeader(plan: InboundPlanRecord): InboundPlanHeaderMeta {
-  return {
-    planDate: plan.planDate,
-    sender: plan.sender,
-    ajuRaNo: plan.ajuRaNo,
-    containerNo: plan.containerNo,
-    sealNo: plan.sealNo,
-    policeNo: plan.policeNo,
-    entryTime: plan.entryTime,
-    unloadStartTime: plan.unloadStartTime,
-    unloadEndTime: plan.unloadEndTime,
-    grTime: plan.grTime,
-    shift: plan.shift,
-  };
 }
 
 function DeleteRoConfirmModal({
@@ -359,28 +344,35 @@ function QuickCreateLotModal({
 
 function GrPlanEditor({
   plan,
+  initialEdit,
   wmsUppMap,
   masterLotMap,
   onUpsertMasterLot,
   onSave,
   onDelete,
+  onClose,
   onPrint,
 }: {
   plan: InboundPlanRecord;
+  initialEdit: boolean;
   wmsUppMap: ReadonlyMap<string, number>;
   masterLotMap: ReadonlyMap<string, MasterLotRecord>;
   onUpsertMasterLot: (record: MasterLotRecord) => Promise<void>;
   onSave: (payload: {
-    header: InboundPlanHeaderMeta;
     grLines: InboundGrPalletLine[];
     markCompleted: boolean;
   }) => Promise<void>;
   onDelete: () => Promise<void>;
-  onPrint: (docType: "unloading" | "putaway", header: InboundPlanHeaderMeta, lines: InboundGrPalletLine[]) => void;
+  onClose: () => void;
+  onPrint: (docType: "unloading" | "putaway", lines: InboundGrPalletLine[]) => void;
 }) {
-  const [header, setHeader] = useState<InboundPlanHeaderMeta>(() =>
-    getInitialHeader(plan),
+  const isConfirmed =
+    plan.status === "gr_completed" || plan.status === "putaway_completed";
+  const [isEditing, setIsEditing] = useState<boolean>(
+    () => !isConfirmed || initialEdit,
   );
+  const isLocked = isConfirmed && !isEditing;
+
   const [lines, setLines] = useState<InboundGrPalletLine[]>(() => {
     if (plan.grLines.length > 0) return plan.grLines.map((line) => ({ ...line }));
     return buildInboundPalletDraftLines(
@@ -422,11 +414,19 @@ function GrPlanEditor({
   );
   const allReceivedChecked = lines.length > 0 && receivedCount === lines.length;
 
-  function updateHeader<K extends keyof InboundPlanHeaderMeta>(
-    key: K,
-    value: string,
-  ) {
-    setHeader((prev) => ({ ...prev, [key]: value }));
+  function resetToSavedLines() {
+    if (plan.grLines.length > 0) {
+      setLines(plan.grLines.map((line) => ({ ...line })));
+    } else {
+      setLines(
+        buildInboundPalletDraftLines(
+          plan.rows.map((entry) => entry.data),
+          wmsUppMap,
+        ),
+      );
+    }
+    setFeedback(null);
+    setCreateLotModal(null);
   }
 
   function updateLine<K extends keyof InboundGrPalletLine>(
@@ -467,6 +467,7 @@ function GrPlanEditor({
   }
 
   function promptCreateLotIfUnknown(line: InboundGrPalletLine, force = false) {
+    if (isLocked) return;
     const key = normalizeLotKey(line.lotNo);
     if (!key) return;
     const registered = masterLotMap.get(key);
@@ -625,11 +626,13 @@ function GrPlanEditor({
     setIsSaving(true);
     try {
       await onSave({
-        header,
         grLines: sanitizedLines,
         markCompleted,
       });
       setLines(sanitizedLines);
+      if (isConfirmed) {
+        setIsEditing(false);
+      }
       setFeedback({
         type: "success",
         text: markCompleted
@@ -679,6 +682,12 @@ function GrPlanEditor({
             <Badge variant={getStatusBadgeVariant(plan.status)}>
               {getInboundStatusLabel(plan.status)}
             </Badge>
+            {isLocked && (
+              <Badge variant="outline" className="gap-1">
+                <Lock className="h-3 w-3" />
+                GR Terkonfirmasi (Terkunci)
+              </Badge>
+            )}
           </div>
           <CardDescription>
             {plan.customerName || "—"}
@@ -688,11 +697,24 @@ function GrPlanEditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isLocked && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setIsEditing(true);
+                setFeedback(null);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Ubah GR
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => onPrint("unloading", header, lines)}
+            onClick={() => onPrint("unloading", lines)}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Unloading Sheet
@@ -701,7 +723,7 @@ function GrPlanEditor({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => onPrint("putaway", header, lines)}
+            onClick={() => onPrint("putaway", lines)}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Putaway Form
@@ -717,137 +739,30 @@ function GrPlanEditor({
             <Trash2 className="h-3.5 w-3.5" />
             Hapus RO
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            disabled={isDeleting || isSaving}
+          >
+            <X className="h-3.5 w-3.5" />
+            Tutup
+          </Button>
         </div>
       </CardHeader>
 
       <CardContent className="space-y-5 pt-5">
-        <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Tanggal
-            </label>
-            <Input
-              value={header.planDate}
-              onChange={(event) => updateHeader("planDate", event.target.value)}
-              placeholder="Contoh: 18/05/2026"
-              className="h-8 text-xs"
-            />
+        {isLocked && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+            <span className="flex items-center gap-2">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-primary" />
+              Data GR RO ini sudah dikonfirmasi sehingga dikunci agar tidak berubah
+              tidak sengaja. Klik tombol <strong className="text-foreground">Ubah GR</strong>{" "}
+              jika perlu melakukan revisi.
+            </span>
           </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Pengirim
-            </label>
-            <Input
-              value={header.sender}
-              onChange={(event) => updateHeader("sender", event.target.value)}
-              placeholder="Nama pengirim / ekspedisi"
-              className="h-8 text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              No Aju Ra
-            </label>
-            <Input
-              value={header.ajuRaNo}
-              onChange={(event) => updateHeader("ajuRaNo", event.target.value)}
-              placeholder="Nomor Aju Ra"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              No Container
-            </label>
-            <Input
-              value={header.containerNo}
-              onChange={(event) => updateHeader("containerNo", event.target.value)}
-              placeholder="Nomor container"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              No Seal
-            </label>
-            <Input
-              value={header.sealNo}
-              onChange={(event) => updateHeader("sealNo", event.target.value)}
-              placeholder="Nomor seal"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              No Polisi
-            </label>
-            <Input
-              value={header.policeNo}
-              onChange={(event) => updateHeader("policeNo", event.target.value)}
-              placeholder="Contoh: B 1234 XY"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Shift
-            </label>
-            <Input
-              value={header.shift}
-              onChange={(event) => updateHeader("shift", event.target.value)}
-              placeholder="Contoh: Shift 1"
-              className="h-8 text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Jam Masuk
-            </label>
-            <Input
-              value={header.entryTime}
-              onChange={(event) => updateHeader("entryTime", event.target.value)}
-              placeholder="08:00"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Jam Mulai Bongkar
-            </label>
-            <Input
-              value={header.unloadStartTime}
-              onChange={(event) =>
-                updateHeader("unloadStartTime", event.target.value)
-              }
-              placeholder="08:15"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Jam Selesai Bongkar
-            </label>
-            <Input
-              value={header.unloadEndTime}
-              onChange={(event) =>
-                updateHeader("unloadEndTime", event.target.value)
-              }
-              placeholder="09:30"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Jam GR
-            </label>
-            <Input
-              value={header.grTime}
-              onChange={(event) => updateHeader("grTime", event.target.value)}
-              placeholder="09:45"
-              className="h-8 font-mono text-xs"
-            />
-          </div>
-        </div>
+        )}
 
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -870,6 +785,7 @@ function GrPlanEditor({
                 variant="outline"
                 size="sm"
                 onClick={handleResetByUpp}
+                disabled={isLocked}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset Split UPP
@@ -879,7 +795,7 @@ function GrPlanEditor({
                 variant="outline"
                 size="sm"
                 onClick={handleAddLine}
-                disabled={skuOptions.length === 0}
+                disabled={isLocked || skuOptions.length === 0}
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tambah Baris Pallet
@@ -898,9 +814,10 @@ function GrPlanEditor({
                         type="checkbox"
                         checked={allReceivedChecked}
                         onChange={handleToggleAllReceived}
+                        disabled={isLocked}
                         title="Tandai semua diterima"
                         aria-label="Tandai semua pallet diterima"
-                        className="h-3.5 w-3.5 rounded"
+                        className="h-3.5 w-3.5 rounded disabled:cursor-not-allowed disabled:opacity-60"
                       />
                     </th>
                     <th className="px-2.5 py-2">Product No</th>
@@ -928,6 +845,7 @@ function GrPlanEditor({
                         <input
                           type="checkbox"
                           checked={line.received}
+                          disabled={isLocked}
                           onChange={(event) =>
                             updateLine(
                               line.palletId,
@@ -936,12 +854,13 @@ function GrPlanEditor({
                             )
                           }
                           aria-label={`Barang diterima baris ${index + 1}`}
-                          className="h-3.5 w-3.5 rounded"
+                          className="h-3.5 w-3.5 rounded disabled:cursor-not-allowed disabled:opacity-60"
                         />
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5">
                         <select
                           value={line.productNo}
+                          disabled={isLocked}
                           onChange={(event) => {
                             const sku = skuOptions.find(
                               (opt) => opt.productNo === event.target.value,
@@ -960,7 +879,7 @@ function GrPlanEditor({
                               ),
                             );
                           }}
-                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground"
+                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         >
                           {skuOptions.map((sku) => (
                             <option key={sku.productNo} value={sku.productNo}>
@@ -980,6 +899,7 @@ function GrPlanEditor({
                           type="number"
                           min={1}
                           step={1}
+                          disabled={isLocked}
                           value={line.qty > 0 ? line.qty : ""}
                           onChange={(event) =>
                             updateLine(
@@ -988,7 +908,7 @@ function GrPlanEditor({
                               Number(event.target.value) || 0,
                             )
                           }
-                          className="h-7 w-16 rounded border border-input bg-background px-1.5 text-right font-mono text-xs tabular-nums text-foreground"
+                          className="h-7 w-16 rounded border border-input bg-background px-1.5 text-right font-mono text-xs tabular-nums text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         />
                       </td>
                       <td className="px-2 py-1.5">
@@ -1002,6 +922,7 @@ function GrPlanEditor({
                             <div className="flex items-center gap-1">
                               <input
                                 type="text"
+                                disabled={isLocked}
                                 value={line.lotNo}
                                 onChange={(event) =>
                                   handleLotNoChange(
@@ -1018,13 +939,15 @@ function GrPlanEditor({
                                 }}
                                 placeholder="Lot No"
                                 title={
-                                  isRegistered
-                                    ? "Lot terdaftar di Master Lot (tanggal terisi otomatis)"
-                                    : isUnregistered
-                                      ? "Lot belum terdaftar — klik + atau Enter untuk membuat Lot baru"
-                                      : "Ketik Lot No"
+                                  isLocked
+                                    ? "GR terkunci"
+                                    : isRegistered
+                                      ? "Lot terdaftar di Master Lot (tanggal terisi otomatis)"
+                                      : isUnregistered
+                                        ? "Lot belum terdaftar — klik + atau Enter untuk membuat Lot baru"
+                                        : "Ketik Lot No"
                                 }
-                                className={`h-7 w-28 rounded border bg-background px-1.5 font-mono text-xs text-foreground ${
+                                className={`h-7 w-28 rounded border bg-background px-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80 ${
                                   isRegistered
                                     ? "border-success/60"
                                     : isUnregistered
@@ -1032,7 +955,7 @@ function GrPlanEditor({
                                       : "border-input"
                                 }`}
                               />
-                              {isUnregistered && (
+                              {isUnregistered && !isLocked && (
                                 <button
                                   type="button"
                                   onMouseDown={(event) =>
@@ -1055,6 +978,7 @@ function GrPlanEditor({
                       <td className="px-2 py-1.5">
                         <input
                           type="date"
+                          disabled={isLocked}
                           value={line.productionDate}
                           onChange={(event) =>
                             updateLine(
@@ -1063,12 +987,13 @@ function GrPlanEditor({
                               event.target.value,
                             )
                           }
-                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground"
+                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         />
                       </td>
                       <td className="px-2 py-1.5">
                         <input
                           type="date"
+                          disabled={isLocked}
                           value={line.expiryDate}
                           onChange={(event) =>
                             updateLine(
@@ -1077,12 +1002,13 @@ function GrPlanEditor({
                               event.target.value,
                             )
                           }
-                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground"
+                          className="h-7 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         />
                       </td>
                       <td className="px-2 py-1.5">
                         <input
                           type="text"
+                          disabled={isLocked}
                           value={line.palletNo}
                           onChange={(event) =>
                             updateLine(
@@ -1092,18 +1018,19 @@ function GrPlanEditor({
                             )
                           }
                           placeholder="PLT-001"
-                          className="h-7 w-24 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground"
+                          className="h-7 w-24 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         />
                       </td>
                       <td className="px-2 py-1.5">
                         <input
                           type="text"
+                          disabled={isLocked}
                           value={line.remark}
                           onChange={(event) =>
                             updateLine(line.palletId, "remark", event.target.value)
                           }
                           placeholder="Catatan khusus..."
-                          className="h-7 w-32 rounded border border-input bg-background px-1.5 text-xs text-foreground"
+                          className="h-7 w-32 rounded border border-input bg-background px-1.5 text-xs text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
                         />
                       </td>
                       <td className="px-2 py-1.5 text-center">
@@ -1111,9 +1038,10 @@ function GrPlanEditor({
                           <button
                             type="button"
                             onClick={() => handleCopyLotDown(line)}
+                            disabled={isLocked}
                             title="Salin Lot & tanggal ke semua pallet SKU ini"
                             aria-label="Salin Lot & tanggal ke semua pallet SKU ini"
-                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </button>
@@ -1122,8 +1050,8 @@ function GrPlanEditor({
                             onClick={() => handleRemoveLine(line.palletId)}
                             title="Hapus baris pallet"
                             aria-label="Hapus baris pallet"
-                            disabled={lines.length <= 1}
-                            className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                            disabled={isLocked || lines.length <= 1}
+                            className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1152,27 +1080,75 @@ function GrPlanEditor({
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <p className="text-xs text-muted-foreground">
-            Klik <strong>Salin</strong> pada baris pallet untuk menerapkan Lot No,
-            Production Date, dan Expiry Date ke seluruh pallet SKU yang sama.
+            {isLocked ? (
+              <>
+                GR sudah dikonfirmasi dan dikunci. Gunakan tombol{" "}
+                <strong>Ubah GR</strong> jika ingin memperbaiki detail pallet atau
+                Lot No.
+              </>
+            ) : (
+              <>
+                Klik <strong>Salin</strong> pada baris pallet untuk menerapkan Lot
+                No, Production Date, dan Expiry Date ke seluruh pallet SKU yang
+                sama.
+              </>
+            )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handlePersist(false)}
-              disabled={isSaving}
-            >
-              <Save className="h-4 w-4" />
-              {isSaving ? "Menyimpan..." : "Simpan Draft GR"}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => handlePersist(true)}
-              disabled={isSaving}
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Konfirmasi Barang Diterima (GR Selesai)
-            </Button>
+            {isLocked ? (
+              <Button
+                type="button"
+                onClick={() => {
+                  setIsEditing(true);
+                  setFeedback(null);
+                }}
+              >
+                <Pencil className="h-4 w-4" />
+                Ubah GR
+              </Button>
+            ) : isConfirmed ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    resetToSavedLines();
+                    setIsEditing(false);
+                  }}
+                  disabled={isSaving}
+                >
+                  Batal Ubah
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => handlePersist(true)}
+                  disabled={isSaving}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {isSaving ? "Menyimpan..." : "Simpan Perubahan GR"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handlePersist(false)}
+                  disabled={isSaving}
+                >
+                  <Save className="h-4 w-4" />
+                  {isSaving ? "Menyimpan..." : "Simpan Draft GR"}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => handlePersist(true)}
+                  disabled={isSaving}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Konfirmasi Barang Diterima (GR Selesai)
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </CardContent>
@@ -1216,35 +1192,41 @@ export function GrWorkspace() {
     deleteInboundPlan,
     upsertMasterLots,
   } = usePickplan();
-  const [selectedId, setSelectedId] = useState<string>("");
+  const [selectedPlan, setSelectedPlan] = useState<{
+    id: string;
+    edit: boolean;
+  } | null>(null);
+  const [successAlert, setSuccessAlert] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
   const [printState, setPrintState] = useState<{
     docType: "unloading" | "putaway";
     plan: InboundPlanRecord;
-    headerOverride: InboundPlanHeaderMeta;
   } | null>(null);
 
+  useEffect(() => {
+    if (!successAlert) return;
+    const timer = window.setTimeout(() => setSuccessAlert(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [successAlert]);
+
   const activePlan = useMemo(() => {
-    if (selectedId) {
-      const match = inboundPlans.find((plan) => plan.id === selectedId);
-      if (match) return match;
-    }
-    return inboundPlans[0] ?? null;
-  }, [inboundPlans, selectedId]);
+    if (!selectedPlan) return null;
+    return inboundPlans.find((plan) => plan.id === selectedPlan.id) ?? null;
+  }, [inboundPlans, selectedPlan]);
 
   function triggerPrint(
     docType: "unloading" | "putaway",
     plan: InboundPlanRecord,
-    headerOverride: InboundPlanHeaderMeta,
     lines: InboundGrPalletLine[],
   ) {
     setPrintState({
       docType,
       plan: {
         ...plan,
-        ...headerOverride,
         grLines: lines,
       },
-      headerOverride,
     });
     window.setTimeout(() => {
       window.print();
@@ -1308,7 +1290,6 @@ export function GrWorkspace() {
                       <tr>
                         <th className="px-4 py-2.5">RO No</th>
                         <th className="px-4 py-2.5">Customer</th>
-                        <th className="px-4 py-2.5">Tanggal</th>
                         <th className="px-4 py-2.5 text-right">SKU</th>
                         <th className="px-4 py-2.5 text-right">Total Qty</th>
                         <th className="px-4 py-2.5 text-right">Pallet</th>
@@ -1319,10 +1300,15 @@ export function GrWorkspace() {
                     <tbody className="divide-y divide-border">
                       {inboundPlans.map((plan) => {
                         const isActive = activePlan?.id === plan.id;
+                        const isConfirmed =
+                          plan.status === "gr_completed" ||
+                          plan.status === "putaway_completed";
                         return (
                           <tr
                             key={plan.id}
-                            onClick={() => setSelectedId(plan.id)}
+                            onClick={() =>
+                              setSelectedPlan({ id: plan.id, edit: !isConfirmed })
+                            }
                             className={`cursor-pointer transition-colors ${
                               isActive
                                 ? "bg-primary/8"
@@ -1334,9 +1320,6 @@ export function GrWorkspace() {
                             </td>
                             <td className="px-4 py-2.5 text-foreground">
                               {plan.customerName || "—"}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">
-                              {plan.planDate || "—"}
                             </td>
                             <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums">
                               {plan.skuCount}
@@ -1353,18 +1336,42 @@ export function GrWorkspace() {
                               </Badge>
                             </td>
                             <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                              <Button
-                                type="button"
-                                variant={isActive ? "default" : "outline"}
-                                size="sm"
-                                className="h-7 px-2.5 text-xs"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setSelectedId(plan.id);
-                                }}
-                              >
-                                {isActive ? "Dipilih" : "Buka GR"}
-                              </Button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {isConfirmed && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2.5 text-xs"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setSelectedPlan({ id: plan.id, edit: true });
+                                    }}
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Ubah
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  variant={isActive ? "default" : "outline"}
+                                  size="sm"
+                                  className="h-7 px-2.5 text-xs"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setSelectedPlan({
+                                      id: plan.id,
+                                      edit: !isConfirmed,
+                                    });
+                                  }}
+                                >
+                                  {isActive
+                                    ? "Dipilih"
+                                    : isConfirmed
+                                      ? "Lihat GR"
+                                      : "Buka GR"}
+                                </Button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1377,20 +1384,41 @@ export function GrWorkspace() {
 
             {activePlan && (
               <GrPlanEditor
-                key={`${activePlan.id}-${activePlan.updatedAt}`}
+                key={`${activePlan.id}-${activePlan.updatedAt}-${selectedPlan?.edit ? "edit" : "view"}`}
                 plan={activePlan}
+                initialEdit={Boolean(selectedPlan?.edit)}
                 wmsUppMap={wmsUppMap}
                 masterLotMap={masterLotMap}
                 onUpsertMasterLot={async (record) => {
                   await upsertMasterLots([record]);
                 }}
-                onSave={(payload) => saveInboundGr(activePlan.id, payload)}
+                onSave={async (payload) => {
+                  await saveInboundGr(activePlan.id, payload);
+                  if (
+                    activePlan.status === "gr_completed" ||
+                    activePlan.status === "putaway_completed"
+                  ) {
+                    setSelectedPlan({ id: activePlan.id, edit: false });
+                  }
+                  setSuccessAlert({
+                    title: payload.markCompleted
+                      ? activePlan.status === "gr_completed" ||
+                        activePlan.status === "putaway_completed"
+                        ? "Perubahan GR Berhasil Disimpan"
+                        : "GR Berhasil Diselesaikan"
+                      : "Draft GR Berhasil Disimpan",
+                    message: payload.markCompleted
+                      ? `RO ${activePlan.roNo} telah disimpan dan berstatus barang diterima (${formatNumber(payload.grLines.length)} pallet).`
+                      : `Perubahan draft GR untuk RO ${activePlan.roNo} berhasil disimpan ke database.`,
+                  });
+                }}
                 onDelete={async () => {
                   await deleteInboundPlan(activePlan.id);
-                  setSelectedId("");
+                  setSelectedPlan(null);
                 }}
-                onPrint={(docType, header, lines) =>
-                  triggerPrint(docType, activePlan, header, lines)
+                onClose={() => setSelectedPlan(null)}
+                onPrint={(docType, lines) =>
+                  triggerPrint(docType, activePlan, lines)
                 }
               />
             )}
@@ -1398,19 +1426,38 @@ export function GrWorkspace() {
         )}
       </div>
 
+      {successAlert && (
+        <div
+          role="alert"
+          className="fixed bottom-5 right-5 z-[80] flex max-w-sm items-start gap-3 rounded-xl border border-success/40 bg-card px-4 py-3.5 shadow-modal print:hidden"
+        >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/15 text-success">
+            <CheckCircle2 className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="text-xs font-bold text-foreground">
+              {successAlert.title}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {successAlert.message}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessAlert(null)}
+            aria-label="Tutup notifikasi"
+            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {printState?.docType === "unloading" && (
-        <UnloadingSheetPrint
-          plan={printState.plan}
-          headerOverride={printState.headerOverride}
-          wmsUppMap={wmsUppMap}
-        />
+        <UnloadingSheetPrint plan={printState.plan} wmsUppMap={wmsUppMap} />
       )}
       {printState?.docType === "putaway" && (
-        <PutawayFormPrint
-          plan={printState.plan}
-          headerOverride={printState.headerOverride}
-          wmsUppMap={wmsUppMap}
-        />
+        <PutawayFormPrint plan={printState.plan} wmsUppMap={wmsUppMap} />
       )}
     </>
   );

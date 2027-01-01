@@ -6,11 +6,10 @@ import {
   buildPutawayFormGroups,
   type PutawayFormPalletRow,
 } from "@/modules/inbound";
-import type { InboundPlanHeaderMeta, InboundPlanRecord } from "@/types";
+import type { InboundPlanRecord } from "@/types";
 
 interface PutawayFormPrintProps {
   plan: InboundPlanRecord;
-  headerOverride?: Partial<InboundPlanHeaderMeta>;
   wmsUppMap?: ReadonlyMap<string, number>;
 }
 
@@ -22,7 +21,6 @@ const MIN_VISIBLE_ROWS = 26;
 
 export function PutawayFormPrint({
   plan,
-  headerOverride,
   wmsUppMap,
 }: PutawayFormPrintProps) {
   const groups = useMemo(
@@ -61,9 +59,7 @@ export function PutawayFormPrint({
     return out;
   }, [groups]);
 
-  const planDate = headerOverride?.planDate ?? plan.planDate;
-  const shift = headerOverride?.shift ?? plan.shift;
-  const dateShiftDisplay = [planDate, shift].filter(Boolean).join(" / ");
+  const dateShiftDisplay = plan.shift;
 
   return (
     <section

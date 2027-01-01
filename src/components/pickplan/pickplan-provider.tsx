@@ -17,7 +17,11 @@ import {
   WMS_REQUIRED_COLUMNS,
   type IndexedImportRow,
 } from "@/modules/import";
-import { buildWmsUppMap } from "@/modules/inbound";
+import {
+  applyPutawayLinesToWmsRows,
+  buildWmsUppMap,
+  type PutawayStockSyncSummary,
+} from "@/modules/inbound";
 import {
   applyReviewReservationsToWmsEntries,
   buildEligibleStockGroups,
@@ -26,6 +30,7 @@ import {
 } from "@/modules/inventory";
 import {
   buildMasterLotMap,
+  cleanupObsoleteInboundHeaderFields,
   createSavedReview,
   deleteInboundPlanRemote,
   deleteOutboundShipment,
@@ -87,7 +92,6 @@ import {
 import type {
   CompletedShipmentInfo,
   InboundGrPalletLine,
-  InboundPlanHeaderMeta,
   InboundPlanRecord,
   MasterLocationRecord,
   MasterLocationUpsertSummary,
@@ -160,7 +164,6 @@ interface PickplanContextValue {
   saveInboundGr: (
     inboundId: string,
     payload: {
-      header: InboundPlanHeaderMeta;
       grLines: readonly InboundGrPalletLine[];
       markCompleted: boolean;
     },
@@ -171,7 +174,7 @@ interface PickplanContextValue {
       grLines: readonly InboundGrPalletLine[];
       shift: string;
     },
-  ) => Promise<void>;
+  ) => Promise<PutawayStockSyncSummary | null>;
   deleteInboundPlan: (inboundId: string) => Promise<void>;
   upsertMasterLocations: (
     records: readonly MasterLocationRecord[],
@@ -282,11 +285,20 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   const [legacyLocalReviewsCount, setLegacyLocalReviewsCount] = useState(0);
 
   const rowCountersRef = useRef(new Map<string, number>());
+  const hasCleanedInboundHeadersRef = useRef(false);
 
   const actor: PersistenceActor | null = useMemo(() => {
     if (!user || !profile) return null;
     return { uid: user.uid, username: profile.username };
   }, [user, profile]);
+
+  useEffect(() => {
+    if (!hasHydratedWorkspace || !actor || hasCleanedInboundHeadersRef.current) {
+      return;
+    }
+    hasCleanedInboundHeadersRef.current = true;
+    void cleanupObsoleteInboundHeaderFields(actor);
+  }, [hasHydratedWorkspace, actor]);
 
   const hydrateFromFirestore = useCallback(async () => {
     if (!user) return;
@@ -679,18 +691,20 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
   async function saveInboundGr(
     inboundId: string,
     payload: {
-      header: InboundPlanHeaderMeta;
       grLines: readonly InboundGrPalletLine[];
       markCompleted: boolean;
     },
   ): Promise<void> {
     const target = inboundPlans.find((plan) => plan.id === inboundId);
     if (!target) return;
+    const preservePutawayStatus = target.status === "putaway_completed";
     const result = await saveInboundGrRemote(
       inboundId,
       {
-        ...payload,
+        grLines: payload.grLines,
+        markCompleted: payload.markCompleted || preservePutawayStatus,
         alreadyCompleted: Boolean(target.grCompletedAt),
+        preservePutawayStatus,
       },
       requireActor(),
     );
@@ -699,7 +713,6 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         plan.id === inboundId
           ? {
               ...plan,
-              ...payload.header,
               status: result.status,
               grLines: result.grLines,
               palletCount: result.palletCount,
@@ -718,16 +731,42 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       grLines: readonly InboundGrPalletLine[];
       shift: string;
     },
-  ): Promise<void> {
+  ): Promise<PutawayStockSyncSummary | null> {
     const target = inboundPlans.find((plan) => plan.id === inboundId);
-    if (!target) return;
+    if (!target) return null;
+
+    const currentActor = requireActor();
+    const zoneByLocation = new Map<string, string>();
+    for (const loc of masterLocations) {
+      const locKey = loc.locationNo.trim().toUpperCase();
+      const zone = loc.zoneNo.trim().toUpperCase();
+      if (locKey && zone) zoneByLocation.set(locKey, zone);
+    }
+
+    const sync = applyPutawayLinesToWmsRows(wmsRows, payload.grLines, {
+      roNo: target.roNo,
+      zoneByLocation,
+    });
+
+    if (sync.hasStockChange) {
+      const nextMeta = await replaceWmsDatasetAtomically(
+        sync.nextWmsRows,
+        wmsMeta?.fileName ?? "Stock WMS (Strato)",
+        currentActor,
+      );
+      setWmsRows(sync.nextWmsRows);
+      setWmsMeta(nextMeta);
+      setWmsValidation(buildWmsValidationFromRows(sync.nextWmsRows));
+    }
+
     const result = await saveInboundPutawayRemote(
       inboundId,
       {
-        ...payload,
+        grLines: sync.updatedLines,
+        shift: payload.shift,
         alreadyPutawayCompleted: Boolean(target.putawayCompletedAt),
       },
-      requireActor(),
+      currentActor,
     );
     setInboundPlans((prev) =>
       prev.map((plan) =>
@@ -746,6 +785,15 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
           : plan,
       ),
     );
+
+    return {
+      hasStockChange: sync.hasStockChange,
+      changedPalletCount: sync.changedPalletCount,
+      addedQty: sync.addedQty,
+      removedQty: sync.removedQty,
+      addedRowCount: sync.addedRowCount,
+      updatedRowCount: sync.updatedRowCount,
+    };
   }
 
   async function deleteInboundPlan(inboundId: string): Promise<void> {

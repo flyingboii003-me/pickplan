@@ -26,8 +26,8 @@ interface PutawayLocationModalProps {
 }
 
 interface ActiveAutoSearch {
-  target: string; // "bulk" or palletId
-  productNo: string; // "" for bulk
+  palletId: string;
+  productNo: string;
   query: string;
   rect: { top: number; left: number; width: number };
 }
@@ -96,15 +96,12 @@ export function PutawayLocationModal({
     }
     return initial;
   });
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const [lotFilterInput, setLotFilterInput] = useState("");
   const [palletFilterInput, setPalletFilterInput] = useState("");
   const [appliedLotFilter, setAppliedLotFilter] = useState("");
   const [appliedPalletFilter, setAppliedPalletFilter] = useState("");
-  const [bulkLocation, setBulkLocation] = useState("");
   const [activeSearch, setActiveSearch] = useState<ActiveAutoSearch | null>(null);
   const [warningToast, setWarningToast] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -225,12 +222,8 @@ export function PutawayLocationModal({
     appliedLotFilter.trim() || appliedPalletFilter.trim(),
   );
 
-  const allVisibleChecked =
-    filteredLines.length > 0 &&
-    filteredLines.every((line) => checkedIds.has(line.palletId));
-
   function openAutoSearch(
-    target: string,
+    palletId: string,
     productNo: string,
     query: string,
     element: HTMLInputElement,
@@ -242,7 +235,7 @@ export function PutawayLocationModal({
     }
     const r = element.getBoundingClientRect();
     setActiveSearch({
-      target,
+      palletId,
       productNo,
       query,
       rect: { top: r.bottom + 4, left: r.left, width: Math.max(r.width, 220) },
@@ -251,18 +244,12 @@ export function PutawayLocationModal({
 
   function handleSelectSuggestion(loc: string) {
     if (!activeSearch) return;
-    if (activeSearch.target === "bulk") {
-      setBulkLocation(loc);
-      notifyIfOccupied(loc, productNoFilter ?? "");
-    } else {
-      const palletId = activeSearch.target;
-      const productNo = activeSearch.productNo;
-      setLocationMap((prev) => ({
-        ...prev,
-        [palletId]: loc,
-      }));
-      notifyIfOccupied(loc, productNo);
-    }
+    const { palletId, productNo } = activeSearch;
+    setLocationMap((prev) => ({
+      ...prev,
+      [palletId]: loc,
+    }));
+    notifyIfOccupied(loc, productNo);
     setActiveSearch(null);
   }
 
@@ -278,33 +265,6 @@ export function PutawayLocationModal({
     setAppliedPalletFilter("");
   }
 
-  function handleToggleLine(palletId: string) {
-    setError(null);
-    setCheckedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(palletId)) next.delete(palletId);
-      else next.add(palletId);
-      return next;
-    });
-  }
-
-  function handleToggleAllVisible() {
-    setError(null);
-    if (allVisibleChecked) {
-      setCheckedIds((prev) => {
-        const next = new Set(prev);
-        for (const line of filteredLines) next.delete(line.palletId);
-        return next;
-      });
-      return;
-    }
-    setCheckedIds((prev) => {
-      const next = new Set(prev);
-      for (const line of filteredLines) next.add(line.palletId);
-      return next;
-    });
-  }
-
   function handleLocationChange(
     palletId: string,
     productNo: string,
@@ -312,36 +272,11 @@ export function PutawayLocationModal({
     element: HTMLInputElement,
   ) {
     const upper = rawValue.toUpperCase();
-    setError(null);
     setLocationMap((prev) => ({
       ...prev,
       [palletId]: upper,
     }));
     openAutoSearch(palletId, productNo, upper, element);
-  }
-
-  function handleApplyBulkLocation() {
-    const cleaned = bulkLocation.trim().toUpperCase();
-    if (!cleaned) {
-      setError("Isi Location No terlebih dahulu sebelum menerapkan massal.");
-      return;
-    }
-    if (checkedIds.size === 0) {
-      setError("Centang minimal satu baris pallet untuk diisi lokasi massal.");
-      return;
-    }
-    setError(null);
-    setActiveSearch(null);
-    setLocationMap((prev) => {
-      const next = { ...prev };
-      for (const palletId of checkedIds) {
-        next[palletId] = cleaned;
-      }
-      return next;
-    });
-
-    const firstCheckedLine = scopedLines.find((line) => checkedIds.has(line.palletId));
-    notifyIfOccupied(cleaned, firstCheckedLine?.productNo ?? productNoFilter ?? "");
   }
 
   function handleSubmit() {
@@ -506,68 +441,8 @@ export function PutawayLocationModal({
               alignRight
               mono
               highlight={filledCount === scopedLines.length && scopedLines.length > 0}
+              className="lg:col-span-2"
             />
-
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="putaway-bulk-location"
-                className="w-28 shrink-0 text-xs font-medium text-muted-foreground"
-              >
-                Isi Massal
-              </label>
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <input
-                  id="putaway-bulk-location"
-                  type="text"
-                  autoComplete="off"
-                  value={bulkLocation}
-                  onChange={(event) => {
-                    const upper = event.target.value.toUpperCase();
-                    setBulkLocation(upper);
-                    openAutoSearch(
-                      "bulk",
-                      productNoFilter ?? "",
-                      upper,
-                      event.currentTarget,
-                    );
-                  }}
-                  onFocus={(event) => {
-                    if (bulkLocation.trim().length >= 2) {
-                      openAutoSearch(
-                        "bulk",
-                        productNoFilter ?? "",
-                        bulkLocation,
-                        event.currentTarget,
-                      );
-                    }
-                  }}
-                  onBlur={() => {
-                    window.setTimeout(() => {
-                      setActiveSearch((curr) =>
-                        curr?.target === "bulk" ? null : curr,
-                      );
-                    }, 150);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      handleApplyBulkLocation();
-                    }
-                  }}
-                  placeholder="Ketik min. 2 huruf (mis. NK)..."
-                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground uppercase outline-none placeholder:normal-case placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleApplyBulkLocation}
-                  className="h-8 shrink-0 px-2.5 text-xs"
-                >
-                  Terapkan
-                </Button>
-              </div>
-            </div>
 
             {invalidCount > 0 && (
               <div className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground lg:col-span-2">
@@ -592,10 +467,6 @@ export function PutawayLocationModal({
                   {filteredLines.length} baris pallet · ketik min. 2 karakter di kolom To Location untuk saran otomatis
                 </span>
               </div>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                Dicentang:{" "}
-                <strong className="text-primary">{checkedIds.size} pallet</strong>
-              </span>
             </div>
 
             {filteredLines.length > 0 ? (
@@ -609,15 +480,6 @@ export function PutawayLocationModal({
                     <thead className="sticky top-0 z-10 border-b border-border bg-muted text-muted-foreground">
                       <tr>
                         <th className="w-9 px-2 py-2 text-center">No</th>
-                        <th className="w-9 px-2 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            checked={allVisibleChecked}
-                            onChange={handleToggleAllVisible}
-                            aria-label="Pilih semua baris pallet"
-                            className="h-3.5 w-3.5 rounded"
-                          />
-                        </th>
                         <th className="px-2.5 py-2">Product No</th>
                         <th className="px-2.5 py-2">Product Name</th>
                         <th className="px-2.5 py-2 text-right">Qty</th>
@@ -637,7 +499,6 @@ export function PutawayLocationModal({
                     </thead>
                     <tbody className="divide-y divide-border">
                       {filteredLines.map((line, index) => {
-                        const isChecked = checkedIds.has(line.palletId);
                         const locValue = locationMap[line.palletId] ?? "";
                         const trimmed = locValue.trim();
                         const parsed = trimmed ? parseLocationNo(trimmed) : null;
@@ -649,24 +510,11 @@ export function PutawayLocationModal({
                           <tr
                             key={line.palletId}
                             className={
-                              isChecked
-                                ? "bg-primary/5"
-                                : index % 2 === 1
-                                  ? "bg-muted/20"
-                                  : "bg-card"
+                              index % 2 === 1 ? "bg-muted/20" : "bg-card"
                             }
                           >
                             <td className="px-2 py-2 text-center font-mono text-2xs text-muted-foreground tabular-nums">
                               {index + 1}
-                            </td>
-                            <td className="px-2 py-2 text-center">
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => handleToggleLine(line.palletId)}
-                                aria-label={`Pilih pallet ${index + 1}`}
-                                className="h-3.5 w-3.5 rounded"
-                              />
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
                               {line.productNo}
@@ -718,7 +566,7 @@ export function PutawayLocationModal({
                                   }
                                   window.setTimeout(() => {
                                     setActiveSearch((curr) =>
-                                      curr?.target === line.palletId ? null : curr,
+                                      curr?.palletId === line.palletId ? null : curr,
                                     );
                                   }, 150);
                                 }}
@@ -772,15 +620,6 @@ export function PutawayLocationModal({
               </div>
             )}
           </div>
-
-          {error && (
-            <p
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
-            >
-              {error}
-            </p>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-5 py-3">

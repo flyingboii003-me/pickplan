@@ -178,7 +178,7 @@ export function MasterProductWorkspace() {
             href="/stock"
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
-            Buka Stock
+            Buka Stock WMS
           </Link>
         </CardHeader>
 

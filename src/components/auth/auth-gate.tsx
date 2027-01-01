@@ -80,9 +80,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             <PackageCheck className="h-6 w-6" />
           </span>
           <div>
-            <h1 className="text-xl font-bold leading-none text-foreground">Pickplan</h1>
-            <p className="mt-1 text-2xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Outbound WMS
+            <h1 className="text-xl font-bold leading-none text-foreground">
+              Strato
+            </h1>
+            <p className="mt-1 text-2xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+              Digital Warehouse Hub
             </p>
           </div>
         </div>
@@ -117,7 +119,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             </div>
             <div>
               <CardTitle>
-                {mode === "login" ? "Masuk ke Ruang Kerja Tim" : "Buat Akun Pickplan"}
+                {mode === "login"
+                  ? "Masuk ke Ruang Kerja Tim"
+                  : "Buat Akun Strato"}
               </CardTitle>
               <CardDescription>
                 {mode === "login"

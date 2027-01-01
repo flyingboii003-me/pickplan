@@ -37,7 +37,7 @@ export const navigation: NavGroup[] = [
     label: "Inventory",
     items: [
       {
-        title: "Stock",
+        title: "Stock WMS",
         href: "/stock",
         icon: Package,
       },

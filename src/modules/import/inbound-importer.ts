@@ -38,12 +38,6 @@ export function mapPlanInbound(
     productName: readCell(row, lookup, "Product Name"),
     qty: parseNumericValue(readCell(row, lookup, "Qty")),
     skuUnitQty: readOptionalNumber(row, lookup, "SKU Unit Qty"),
-    planDate: readOptionalCell(row, lookup, "Tanggal"),
-    sender: readOptionalCell(row, lookup, "Pengirim"),
-    ajuRaNo: readOptionalCell(row, lookup, "No Aju Ra"),
-    containerNo: readOptionalCell(row, lookup, "No Container"),
-    sealNo: readOptionalCell(row, lookup, "No Seal"),
-    policeNo: readOptionalCell(row, lookup, "No Polisi"),
   }));
 }
 

@@ -3,32 +3,17 @@
 import { useMemo } from "react";
 import { formatNumber } from "@/lib/format";
 import { buildUnloadingSheetItems } from "@/modules/inbound";
-import type { InboundPlanHeaderMeta, InboundPlanRecord } from "@/types";
+import type { InboundPlanRecord } from "@/types";
 
 interface UnloadingSheetPrintProps {
   plan: InboundPlanRecord;
-  headerOverride?: Partial<InboundPlanHeaderMeta>;
   wmsUppMap?: ReadonlyMap<string, number>;
 }
 
 export function UnloadingSheetPrint({
   plan,
-  headerOverride,
   wmsUppMap,
 }: UnloadingSheetPrintProps) {
-  const meta = {
-    planDate: headerOverride?.planDate ?? plan.planDate,
-    sender: headerOverride?.sender ?? plan.sender,
-    containerNo: headerOverride?.containerNo ?? plan.containerNo,
-    sealNo: headerOverride?.sealNo ?? plan.sealNo,
-    policeNo: headerOverride?.policeNo ?? plan.policeNo,
-    entryTime: headerOverride?.entryTime ?? plan.entryTime,
-    unloadStartTime: headerOverride?.unloadStartTime ?? plan.unloadStartTime,
-    unloadEndTime: headerOverride?.unloadEndTime ?? plan.unloadEndTime,
-    grTime: headerOverride?.grTime ?? plan.grTime,
-    shift: headerOverride?.shift ?? plan.shift,
-  };
-
   const items = useMemo(
     () => buildUnloadingSheetItems(plan, wmsUppMap),
     [plan, wmsUppMap],
@@ -86,50 +71,41 @@ export function UnloadingSheetPrint({
           <tr>
             <td className="w-[34%] border border-black px-1.5 py-1">
               <span className="font-semibold">Tanggal : </span>
-              <span>{meta.planDate || ""}</span>
             </td>
             <td className="w-[33%] border border-black px-1.5 py-1">
               <span className="font-semibold">No Seal : </span>
-              <span className="font-mono">{meta.sealNo || ""}</span>
             </td>
             <td className="w-[33%] border border-black px-1.5 py-1">
               <span className="font-semibold">Jam Mulai Bongkar : </span>
-              <span className="font-mono">{meta.unloadStartTime || ""}</span>
             </td>
           </tr>
           <tr>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">No Container : </span>
-              <span className="font-mono">{meta.containerNo || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Pengirim : </span>
-              <span>{meta.sender || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Jam Selesai Bongkar : </span>
-              <span className="font-mono">{meta.unloadEndTime || ""}</span>
             </td>
           </tr>
           <tr>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">No Polisi : </span>
-              <span className="font-mono">{meta.policeNo || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Jam Masuk : </span>
-              <span className="font-mono">{meta.entryTime || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Jam GR : </span>
-              <span className="font-mono">{meta.grTime || ""}</span>
             </td>
           </tr>
-          {meta.shift && (
+          {plan.shift && (
             <tr>
               <td colSpan={3} className="border border-black px-1.5 py-1">
                 <span className="font-semibold">Shift : </span>
-                <span>{meta.shift}</span>
+                <span>{plan.shift}</span>
               </td>
             </tr>
           )}
