@@ -25,6 +25,7 @@ import {
   type StockProcessingResult,
 } from "@/modules/inventory";
 import {
+  buildMasterLotMap,
   createSavedReview,
   deleteInboundPlanRemote,
   deleteOutboundShipment,
@@ -32,17 +33,20 @@ import {
   loadActiveWmsDataset,
   loadInboundPlans,
   loadMasterLocations,
+  loadMasterLots,
   loadOutboundDataset,
   loadSavedReviewDetail,
   loadSavedReviewSummaries,
   markOutboundShipmentsCompleted,
   mergeMasterLocations,
+  mergeMasterLots,
   releaseReviewReservationsRemote,
   reopenOutboundShipments,
   replaceWmsDatasetAtomically,
   saveInboundGrRemote,
   saveInboundPutawayRemote,
   saveMasterLocationsRemote,
+  saveMasterLotsRemote,
   saveReviewDraftRows,
   updateReviewReservationStatusRemote,
   upsertInboundPlans,
@@ -87,6 +91,8 @@ import type {
   InboundPlanRecord,
   MasterLocationRecord,
   MasterLocationUpsertSummary,
+  MasterLotRecord,
+  MasterLotUpsertSummary,
   PlanInboundRow,
   PlanOutboundRow,
   ShipmentMode,
@@ -108,6 +114,8 @@ interface PickplanContextValue {
   inboundRows: IndexedImportRow<PlanInboundRow>[];
   inboundValidation: DatasetValidationResult | null;
   masterLocations: MasterLocationRecord[];
+  masterLots: MasterLotRecord[];
+  masterLotMap: Map<string, MasterLotRecord>;
   wmsUppMap: Map<string, number>;
   crossValidation: CrossValidationResult | null;
   stockResult: StockProcessingResult | null;
@@ -169,6 +177,10 @@ interface PickplanContextValue {
     records: readonly MasterLocationRecord[],
   ) => Promise<MasterLocationUpsertSummary>;
   deleteMasterLocation: (locationNo: string) => Promise<void>;
+  upsertMasterLots: (
+    records: readonly MasterLotRecord[],
+  ) => Promise<MasterLotUpsertSummary>;
+  deleteMasterLot: (lotNo: string) => Promise<void>;
   removeOutboundShipment: (contactOrderNo: string) => Promise<void>;
   setShipmentMode: (mode: ShipmentMode) => void;
   toggleOrderNo: (contactOrderNo: string) => void;
@@ -259,6 +271,7 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     useState<DatasetValidationResult | null>(null);
   const [inboundPlans, setInboundPlans] = useState<InboundPlanRecord[]>([]);
   const [masterLocations, setMasterLocations] = useState<MasterLocationRecord[]>([]);
+  const [masterLots, setMasterLots] = useState<MasterLotRecord[]>([]);
   const [shipmentMode, setShipmentModeState] = useState<ShipmentMode>("single");
   const [selectedOrderNos, setSelectedOrderNos] = useState<string[]>([]);
   const [savedReviewSummaries, setSavedReviewSummaries] = useState<SavedReviewSummary[]>([]);
@@ -279,14 +292,21 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     setWorkspaceError(null);
 
-    const [wmsResult, outboundResult, reviewsResult, inboundResult, locationResult] =
-      await Promise.allSettled([
-        loadActiveWmsDataset(),
-        loadOutboundDataset(),
-        loadSavedReviewSummaries(),
-        loadInboundPlans(),
-        loadMasterLocations(),
-      ]);
+    const [
+      wmsResult,
+      outboundResult,
+      reviewsResult,
+      inboundResult,
+      locationResult,
+      lotResult,
+    ] = await Promise.allSettled([
+      loadActiveWmsDataset(),
+      loadOutboundDataset(),
+      loadSavedReviewSummaries(),
+      loadInboundPlans(),
+      loadMasterLocations(),
+      loadMasterLots(),
+    ]);
 
     const errors: string[] = [];
 
@@ -308,6 +328,17 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         `Master Lokasi: ${formatFirestoreErrorMessage(
           locationResult.reason,
           "Gagal memuat Master Lokasi dari Firebase.",
+        )}`,
+      );
+    }
+
+    if (lotResult.status === "fulfilled") {
+      setMasterLots(lotResult.value);
+    } else {
+      errors.push(
+        `Master Lot: ${formatFirestoreErrorMessage(
+          lotResult.reason,
+          "Gagal memuat Master Lot dari Firebase.",
         )}`,
       );
     }
@@ -387,7 +418,16 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
       loadSavedReviewSummaries(),
       loadInboundPlans(),
       loadMasterLocations(),
-    ]).then(async ([wmsResult, outboundResult, reviewsResult, inboundResult, locationResult]) => {
+      loadMasterLots(),
+    ]).then(
+      async ([
+        wmsResult,
+        outboundResult,
+        reviewsResult,
+        inboundResult,
+        locationResult,
+        lotResult,
+      ]) => {
       if (cancelled) return;
       const errors: string[] = [];
 
@@ -409,6 +449,17 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
           `Master Lokasi: ${formatFirestoreErrorMessage(
             locationResult.reason,
             "Gagal memuat Master Lokasi dari Firebase.",
+          )}`,
+        );
+      }
+
+      if (lotResult.status === "fulfilled") {
+        setMasterLots(lotResult.value);
+      } else {
+        errors.push(
+          `Master Lot: ${formatFirestoreErrorMessage(
+            lotResult.reason,
+            "Gagal memuat Master Lot dari Firebase.",
           )}`,
         );
       }
@@ -718,6 +769,24 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
     );
     const saved = await saveMasterLocationsRemote(next, requireActor());
     setMasterLocations(saved);
+  }
+
+  async function upsertMasterLots(
+    records: readonly MasterLotRecord[],
+  ): Promise<MasterLotUpsertSummary> {
+    const { merged, summary } = mergeMasterLots(masterLots, records);
+    const saved = await saveMasterLotsRemote(merged, requireActor());
+    setMasterLots(saved);
+    return summary;
+  }
+
+  async function deleteMasterLot(lotNo: string): Promise<void> {
+    const target = lotNo.trim().toUpperCase();
+    const next = masterLots.filter(
+      (item) => item.lotNo.trim().toUpperCase() !== target,
+    );
+    const saved = await saveMasterLotsRemote(next, requireActor());
+    setMasterLots(saved);
   }
 
   function setShipmentMode(mode: ShipmentMode) {
@@ -1046,6 +1115,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
 
   const wmsUppMap = useMemo(() => buildWmsUppMap(wmsRows), [wmsRows]);
 
+  const masterLotMap = useMemo(() => buildMasterLotMap(masterLots), [masterLots]);
+
   const inboundRows = useMemo(
     () => buildInboundRowsFromPlans(inboundPlans),
     [inboundPlans],
@@ -1122,6 +1193,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         inboundRows,
         inboundValidation,
         masterLocations,
+        masterLots,
+        masterLotMap,
         wmsUppMap,
         crossValidation,
         stockResult,
@@ -1150,6 +1223,8 @@ export function PickplanProvider({ children }: { children: React.ReactNode }) {
         deleteInboundPlan,
         upsertMasterLocations,
         deleteMasterLocation,
+        upsertMasterLots,
+        deleteMasterLot,
         removeOutboundShipment,
         setShipmentMode,
         toggleOrderNo,

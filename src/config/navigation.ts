@@ -1,10 +1,12 @@
 import {
+  Boxes,
   ClipboardCheck,
   FileSpreadsheet,
   ListChecks,
   MapPin,
   Package,
   PackagePlus,
+  Tag,
   Warehouse,
   type LucideIcon,
 } from "lucide-react";
@@ -40,9 +42,19 @@ export const navigation: NavGroup[] = [
         icon: Package,
       },
       {
+        title: "Master Product",
+        href: "/products",
+        icon: Boxes,
+      },
+      {
         title: "Master Lokasi",
         href: "/locations",
         icon: MapPin,
+      },
+      {
+        title: "Master Lot",
+        href: "/lots",
+        icon: Tag,
       },
     ],
   },

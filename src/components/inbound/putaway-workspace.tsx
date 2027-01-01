@@ -29,7 +29,10 @@ import {
 } from "@/modules/inbound";
 import type { InboundGrPalletLine, InboundPlanRecord } from "@/types";
 import { PutawayFormPrint } from "./putaway-form-print";
-import { PutawayLocationModal } from "./putaway-location-modal";
+import {
+  PutawayLocationModal,
+  type WmsLocationOccupancy,
+} from "./putaway-location-modal";
 import { UnloadingSheetPrint } from "./unloading-sheet-print";
 
 function getStatusBadgeVariant(
@@ -62,12 +65,14 @@ function PutawayPlanEditor({
   plan,
   wmsUppMap,
   suggestedLocations,
+  wmsOccupiedByLocation,
   onSave,
   onPrint,
 }: {
   plan: InboundPlanRecord;
   wmsUppMap: ReadonlyMap<string, number>;
   suggestedLocations: readonly string[];
+  wmsOccupiedByLocation: ReadonlyMap<string, WmsLocationOccupancy>;
   onSave: (payload: {
     grLines: InboundGrPalletLine[];
     shift: string;
@@ -384,6 +389,7 @@ function PutawayPlanEditor({
           upp={modalScope.upp}
           lines={lines}
           suggestedLocations={suggestedLocations}
+          wmsOccupiedByLocation={wmsOccupiedByLocation}
           onClose={() => setModalScope(null)}
           onConfirm={handleModalConfirm}
         />
@@ -430,6 +436,37 @@ export function PutawayWorkspace() {
       a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
     );
   }, [masterLocations, wmsRows]);
+
+  const wmsOccupiedByLocation = useMemo(() => {
+    const map = new Map<string, { skus: Set<string>; totalQty: number }>();
+    for (const row of wmsRows) {
+      const loc = row.data.locationNo.trim().toUpperCase();
+      if (!loc) continue;
+      const qty =
+        Number.isFinite(row.data.remainQty) && (row.data.remainQty ?? 0) > 0
+          ? (row.data.remainQty as number)
+          : Number.isFinite(row.data.availableQty) && row.data.availableQty > 0
+            ? row.data.availableQty
+            : 0;
+      if (qty <= 0) continue;
+      let entry = map.get(loc);
+      if (!entry) {
+        entry = { skus: new Set<string>(), totalQty: 0 };
+        map.set(loc, entry);
+      }
+      const sku = row.data.productNo.trim();
+      if (sku) entry.skus.add(sku);
+      entry.totalQty += qty;
+    }
+    const result = new Map<string, WmsLocationOccupancy>();
+    for (const [loc, entry] of map.entries()) {
+      result.set(loc, {
+        productNos: [...entry.skus],
+        totalQty: entry.totalQty,
+      });
+    }
+    return result;
+  }, [wmsRows]);
 
   const activePlan = useMemo(() => {
     if (selectedId) {
@@ -574,6 +611,7 @@ export function PutawayWorkspace() {
                 plan={activePlan}
                 wmsUppMap={wmsUppMap}
                 suggestedLocations={suggestedLocations}
+                wmsOccupiedByLocation={wmsOccupiedByLocation}
                 onSave={(payload) => saveInboundPutaway(activePlan.id, payload)}
                 onPrint={(docType, shift, lines) =>
                   triggerPrint(docType, activePlan, shift, lines)

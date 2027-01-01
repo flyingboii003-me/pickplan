@@ -656,6 +656,45 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MasterLotChunk": {
+      "title": "MasterLotChunk",
+      "description": "Potongan daftar Master Lot (maks. 400 lot per dokumen) berisi nomor lot, tanggal produksi, dan tanggal kedaluwarsa.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "enum": ["pickplan-main"], "description": "Identitas ruang kerja bersama tim." },
+        "chunkIndex": { "type": "number", "description": "Urutan dokumen chunk (mulai dari 0)." },
+        "rowCount": { "type": "number", "description": "Jumlah lot dalam chunk ini (maks. 400)." },
+        "lots": {
+          "type": "array",
+          "description": "Daftar lot terdaftar ({ lotNo, productionDate, expiryDate }).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "lotNo": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Nomor Lot (unik)." },
+              "productionDate": { "type": "string", "maxLength": 40, "description": "Production Date." },
+              "expiryDate": { "type": "string", "maxLength": 40, "description": "Expiry Date." }
+            },
+            "required": ["lotNo", "productionDate", "expiryDate"]
+          }
+        },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembuat chunk." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID pembaru terakhir." },
+        "updatedByUsername": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._-]+$", "description": "Username pembaru terakhir." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu diperbarui." }
+      },
+      "required": [
+        "teamId",
+        "chunkIndex",
+        "rowCount",
+        "lots",
+        "createdBy",
+        "updatedBy",
+        "updatedByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -698,6 +737,10 @@
     "/masterLocations/{chunkId}": {
       "schema": { "$ref": "#/entities/MasterLocationChunk" },
       "description": "Daftar Master Lokasi yang terdaftar di WMS utama (ter-chunk maks. 400 lokasi/dokumen)."
+    },
+    "/masterLots/{chunkId}": {
+      "schema": { "$ref": "#/entities/MasterLotChunk" },
+      "description": "Daftar Master Lot (nomor lot, production date, expiry date; ter-chunk maks. 400 lot/dokumen)."
     }
   }
 }

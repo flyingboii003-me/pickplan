@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo } from "react";
-import { QRCodeSVG } from "qrcode.react";
 import { formatNumber } from "@/lib/format";
 import { buildUnloadingSheetItems } from "@/modules/inbound";
 import type { InboundPlanHeaderMeta, InboundPlanRecord } from "@/types";
@@ -20,7 +19,6 @@ export function UnloadingSheetPrint({
   const meta = {
     planDate: headerOverride?.planDate ?? plan.planDate,
     sender: headerOverride?.sender ?? plan.sender,
-    ajuRaNo: headerOverride?.ajuRaNo ?? plan.ajuRaNo,
     containerNo: headerOverride?.containerNo ?? plan.containerNo,
     sealNo: headerOverride?.sealNo ?? plan.sealNo,
     policeNo: headerOverride?.policeNo ?? plan.policeNo,
@@ -77,19 +75,10 @@ export function UnloadingSheetPrint({
         </h1>
       </div>
 
-      <div className="mb-3 flex items-center gap-6">
+      <div className="mb-3">
         <p className="text-sm font-bold text-black">
           RO : <span className="font-mono">{plan.roNo}</span>
         </p>
-        {plan.roNo && (
-          <QRCodeSVG
-            value={plan.roNo}
-            size={62}
-            level="M"
-            bgColor="#ffffff"
-            fgColor="#000000"
-          />
-        )}
       </div>
 
       <table className="mb-4 w-full border-collapse text-[10.5px] text-black">
@@ -110,12 +99,8 @@ export function UnloadingSheetPrint({
           </tr>
           <tr>
             <td className="border border-black px-1.5 py-1">
-              <span className="font-semibold">Customer : </span>
-              <span>
-                {plan.customerName && plan.customerName !== "—"
-                  ? plan.customerName
-                  : ""}
-              </span>
+              <span className="font-semibold">No Container : </span>
+              <span className="font-mono">{meta.containerNo || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Pengirim : </span>
@@ -128,38 +113,26 @@ export function UnloadingSheetPrint({
           </tr>
           <tr>
             <td className="border border-black px-1.5 py-1">
-              <span className="font-semibold">No Aju Ra : </span>
-              <span className="font-mono">{meta.ajuRaNo || ""}</span>
-            </td>
-            <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">No Polisi : </span>
               <span className="font-mono">{meta.policeNo || ""}</span>
-            </td>
-            <td className="border border-black px-1.5 py-1">
-              <span className="font-semibold">Jam GR : </span>
-              <span className="font-mono">{meta.grTime || ""}</span>
-            </td>
-          </tr>
-          <tr>
-            <td className="border border-black px-1.5 py-1">
-              <span className="font-semibold">No Container : </span>
-              <span className="font-mono">{meta.containerNo || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
               <span className="font-semibold">Jam Masuk : </span>
               <span className="font-mono">{meta.entryTime || ""}</span>
             </td>
             <td className="border border-black px-1.5 py-1">
-              {meta.shift ? (
-                <>
-                  <span className="font-semibold">Shift : </span>
-                  <span>{meta.shift}</span>
-                </>
-              ) : (
-                <span>&nbsp;</span>
-              )}
+              <span className="font-semibold">Jam GR : </span>
+              <span className="font-mono">{meta.grTime || ""}</span>
             </td>
           </tr>
+          {meta.shift && (
+            <tr>
+              <td colSpan={3} className="border border-black px-1.5 py-1">
+                <span className="font-semibold">Shift : </span>
+                <span>{meta.shift}</span>
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
 
@@ -219,18 +192,9 @@ export function UnloadingSheetPrint({
                       rowSpan={item.tallyRows}
                       className="border border-black px-1.5 py-1.5 align-top"
                     >
-                      <p className="mb-1.5 break-all font-mono text-[9.5px] font-medium leading-tight">
+                      <p className="break-all font-mono text-[9.5px] font-medium leading-tight">
                         {item.productNo}
                       </p>
-                      <div className="flex justify-center">
-                        <QRCodeSVG
-                          value={item.productNo}
-                          size={48}
-                          level="M"
-                          bgColor="#ffffff"
-                          fgColor="#000000"
-                        />
-                      </div>
                     </td>
                     <td
                       rowSpan={item.tallyRows}

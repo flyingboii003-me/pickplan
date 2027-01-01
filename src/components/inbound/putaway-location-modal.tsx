@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Check, MapPin, RotateCcw, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, MapPin, RotateCcw, Search, X } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { formatNumber, getLocationTypeLabel } from "@/lib/format";
 import { parseLocationNo } from "@/modules/validation";
 import type { InboundGrPalletLine } from "@/types";
+
+export interface WmsLocationOccupancy {
+  productNos: string[];
+  totalQty: number;
+}
 
 interface PutawayLocationModalProps {
   roNo: string;
@@ -15,8 +20,16 @@ interface PutawayLocationModalProps {
   upp?: number;
   lines: readonly InboundGrPalletLine[];
   suggestedLocations: readonly string[];
+  wmsOccupiedByLocation: ReadonlyMap<string, WmsLocationOccupancy>;
   onClose: () => void;
   onConfirm: (updatedLocationsByPalletId: Record<string, string>) => void;
+}
+
+interface ActiveAutoSearch {
+  target: string; // "bulk" or palletId
+  productNo: string; // "" for bulk
+  query: string;
+  rect: { top: number; left: number; width: number };
 }
 
 function formatUpp(value?: number): string {
@@ -67,6 +80,7 @@ export function PutawayLocationModal({
   upp,
   lines,
   suggestedLocations,
+  wmsOccupiedByLocation,
   onClose,
   onConfirm,
 }: PutawayLocationModalProps) {
@@ -88,15 +102,83 @@ export function PutawayLocationModal({
   const [appliedLotFilter, setAppliedLotFilter] = useState("");
   const [appliedPalletFilter, setAppliedPalletFilter] = useState("");
   const [bulkLocation, setBulkLocation] = useState("");
+  const [activeSearch, setActiveSearch] = useState<ActiveAutoSearch | null>(null);
+  const [warningToast, setWarningToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        if (activeSearch) {
+          setActiveSearch(null);
+        } else {
+          onClose();
+        }
+      }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, activeSearch]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  function showWarningToast(message: string) {
+    setWarningToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setWarningToast(null);
+      toastTimerRef.current = null;
+    }, 6500);
+  }
+
+  function getOccupiedOtherSkus(locationNo: string, productNo: string) {
+    const key = locationNo.trim().toUpperCase();
+    if (!key) return null;
+    const occupancy = wmsOccupiedByLocation.get(key);
+    if (!occupancy || occupancy.productNos.length === 0) return null;
+    const otherSkus = productNo
+      ? occupancy.productNos.filter(
+          (sku) => sku.toUpperCase() !== productNo.toUpperCase(),
+        )
+      : occupancy.productNos;
+    if (otherSkus.length === 0) return null;
+    return {
+      locationNo: key,
+      otherSkus,
+      totalQty: occupancy.totalQty,
+    };
+  }
+
+  function notifyIfOccupied(locationNo: string, productNo: string) {
+    const hit = getOccupiedOtherSkus(locationNo, productNo);
+    if (!hit) return;
+    const skuText =
+      hit.otherSkus.length > 2
+        ? `${hit.otherSkus.slice(0, 2).join(", ")} (+${hit.otherSkus.length - 2})`
+        : hit.otherSkus.join(", ");
+    showWarningToast(
+      `Lokasi ${hit.locationNo} sudah terisi item lain dari Stock WMS (${skuText}, total ${formatNumber(hit.totalQty)} krt).`,
+    );
+  }
+
+  const autoSearchResults = useMemo(() => {
+    if (!activeSearch) return [];
+    const q = activeSearch.query.trim().toUpperCase();
+    if (q.length < 2) return [];
+    return suggestedLocations
+      .filter((loc) => loc.toUpperCase().includes(q))
+      .slice(0, 18);
+  }, [activeSearch, suggestedLocations]);
 
   const filteredLines = useMemo(() => {
     const lotQuery = appliedLotFilter.trim().toLowerCase();
@@ -113,7 +195,11 @@ export function PutawayLocationModal({
   }, [scopedLines, appliedLotFilter, appliedPalletFilter]);
 
   const totalQty = useMemo(
-    () => scopedLines.reduce((sum, line) => sum + (Number.isFinite(line.qty) ? line.qty : 0), 0),
+    () =>
+      scopedLines.reduce(
+        (sum, line) => sum + (Number.isFinite(line.qty) ? line.qty : 0),
+        0,
+      ),
     [scopedLines],
   );
 
@@ -142,6 +228,43 @@ export function PutawayLocationModal({
   const allVisibleChecked =
     filteredLines.length > 0 &&
     filteredLines.every((line) => checkedIds.has(line.palletId));
+
+  function openAutoSearch(
+    target: string,
+    productNo: string,
+    query: string,
+    element: HTMLInputElement,
+  ) {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setActiveSearch(null);
+      return;
+    }
+    const r = element.getBoundingClientRect();
+    setActiveSearch({
+      target,
+      productNo,
+      query,
+      rect: { top: r.bottom + 4, left: r.left, width: Math.max(r.width, 220) },
+    });
+  }
+
+  function handleSelectSuggestion(loc: string) {
+    if (!activeSearch) return;
+    if (activeSearch.target === "bulk") {
+      setBulkLocation(loc);
+      notifyIfOccupied(loc, productNoFilter ?? "");
+    } else {
+      const palletId = activeSearch.target;
+      const productNo = activeSearch.productNo;
+      setLocationMap((prev) => ({
+        ...prev,
+        [palletId]: loc,
+      }));
+      notifyIfOccupied(loc, productNo);
+    }
+    setActiveSearch(null);
+  }
 
   function handleApplySearch() {
     setAppliedLotFilter(lotFilterInput);
@@ -182,12 +305,19 @@ export function PutawayLocationModal({
     });
   }
 
-  function handleLocationChange(palletId: string, rawValue: string) {
+  function handleLocationChange(
+    palletId: string,
+    productNo: string,
+    rawValue: string,
+    element: HTMLInputElement,
+  ) {
+    const upper = rawValue.toUpperCase();
     setError(null);
     setLocationMap((prev) => ({
       ...prev,
-      [palletId]: rawValue.toUpperCase(),
+      [palletId]: upper,
     }));
+    openAutoSearch(palletId, productNo, upper, element);
   }
 
   function handleApplyBulkLocation() {
@@ -201,6 +331,7 @@ export function PutawayLocationModal({
       return;
     }
     setError(null);
+    setActiveSearch(null);
     setLocationMap((prev) => {
       const next = { ...prev };
       for (const palletId of checkedIds) {
@@ -208,18 +339,23 @@ export function PutawayLocationModal({
       }
       return next;
     });
+
+    const firstCheckedLine = scopedLines.find((line) => checkedIds.has(line.palletId));
+    notifyIfOccupied(cleaned, firstCheckedLine?.productNo ?? productNoFilter ?? "");
   }
 
   function handleSubmit() {
     const normalized: Record<string, string> = {};
     for (const line of scopedLines) {
-      normalized[line.palletId] = (locationMap[line.palletId] ?? "").trim().toUpperCase();
+      normalized[line.palletId] = (locationMap[line.palletId] ?? "")
+        .trim()
+        .toUpperCase();
     }
     onConfirm(normalized);
     onClose();
   }
 
-  const datalistId = `putaway-loc-suggestions-${roNo}`;
+  const displayCustomer = customerName && customerName !== "—" ? customerName : "—";
 
   return (
     <div
@@ -279,7 +415,7 @@ export function PutawayLocationModal({
             )}
 
             <ReadOnlyField label="RO No" value={roNo} mono />
-            <ReadOnlyField label="Customer" value={customerName || "—"} />
+            <ReadOnlyField label="Customer" value={displayCustomer} />
 
             <ReadOnlyField
               label="SKU Unit Qty"
@@ -383,12 +519,42 @@ export function PutawayLocationModal({
                 <input
                   id="putaway-bulk-location"
                   type="text"
-                  list={datalistId}
+                  autoComplete="off"
                   value={bulkLocation}
-                  onChange={(event) =>
-                    setBulkLocation(event.target.value.toUpperCase())
-                  }
-                  placeholder="Contoh: NK-01-01, STG-A-001"
+                  onChange={(event) => {
+                    const upper = event.target.value.toUpperCase();
+                    setBulkLocation(upper);
+                    openAutoSearch(
+                      "bulk",
+                      productNoFilter ?? "",
+                      upper,
+                      event.currentTarget,
+                    );
+                  }}
+                  onFocus={(event) => {
+                    if (bulkLocation.trim().length >= 2) {
+                      openAutoSearch(
+                        "bulk",
+                        productNoFilter ?? "",
+                        bulkLocation,
+                        event.currentTarget,
+                      );
+                    }
+                  }}
+                  onBlur={() => {
+                    window.setTimeout(() => {
+                      setActiveSearch((curr) =>
+                        curr?.target === "bulk" ? null : curr,
+                      );
+                    }, 150);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleApplyBulkLocation();
+                    }
+                  }}
+                  placeholder="Ketik min. 2 huruf (mis. NK)..."
                   className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground uppercase outline-none placeholder:normal-case placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
                 />
                 <Button
@@ -416,12 +582,6 @@ export function PutawayLocationModal({
             )}
           </div>
 
-          <datalist id={datalistId}>
-            {suggestedLocations.map((loc) => (
-              <option key={loc} value={loc} />
-            ))}
-          </datalist>
-
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -429,7 +589,7 @@ export function PutawayLocationModal({
                   Daftar Pallet Putaway
                 </h3>
                 <span className="text-2xs text-muted-foreground tabular-nums">
-                  {filteredLines.length} baris pallet
+                  {filteredLines.length} baris pallet · ketik min. 2 karakter di kolom To Location untuk saran otomatis
                 </span>
               </div>
               <span className="text-2xs text-muted-foreground tabular-nums">
@@ -440,7 +600,11 @@ export function PutawayLocationModal({
 
             {filteredLines.length > 0 ? (
               <div className="overflow-hidden rounded-lg border border-border">
-                <div className="max-h-[42vh] overflow-auto">
+                <div
+                  ref={tableScrollRef}
+                  onScroll={() => setActiveSearch(null)}
+                  className="max-h-[42vh] overflow-auto"
+                >
                   <table className="data-table w-full border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 border-b border-border bg-muted text-muted-foreground">
                       <tr>
@@ -477,6 +641,9 @@ export function PutawayLocationModal({
                         const locValue = locationMap[line.palletId] ?? "";
                         const trimmed = locValue.trim();
                         const parsed = trimmed ? parseLocationNo(trimmed) : null;
+                        const occupiedOther = trimmed
+                          ? getOccupiedOtherSkus(trimmed, line.productNo)
+                          : null;
 
                         return (
                           <tr
@@ -525,17 +692,50 @@ export function PutawayLocationModal({
                             <td className="whitespace-nowrap bg-primary/8 px-2 py-1.5">
                               <input
                                 type="text"
-                                list={datalistId}
+                                autoComplete="off"
                                 value={locValue}
                                 onChange={(event) =>
                                   handleLocationChange(
                                     line.palletId,
+                                    line.productNo,
                                     event.target.value,
+                                    event.currentTarget,
                                   )
                                 }
+                                onFocus={(event) => {
+                                  if (locValue.trim().length >= 2) {
+                                    openAutoSearch(
+                                      line.palletId,
+                                      line.productNo,
+                                      locValue,
+                                      event.currentTarget,
+                                    );
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (trimmed) {
+                                    notifyIfOccupied(trimmed, line.productNo);
+                                  }
+                                  window.setTimeout(() => {
+                                    setActiveSearch((curr) =>
+                                      curr?.target === line.palletId ? null : curr,
+                                    );
+                                  }, 150);
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" && trimmed) {
+                                    event.preventDefault();
+                                    setActiveSearch(null);
+                                    notifyIfOccupied(trimmed, line.productNo);
+                                  }
+                                }}
                                 placeholder="Isi lokasi..."
                                 aria-label={`To Location pallet ${index + 1}`}
-                                className="h-7 w-32 rounded border border-primary/40 bg-card px-2 font-mono text-xs font-semibold text-primary uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+                                className={`h-7 w-32 rounded border bg-card px-2 font-mono text-xs font-semibold uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-muted-foreground focus-visible:ring-2 ${
+                                  occupiedOther
+                                    ? "border-warning text-warning focus-visible:ring-warning/30"
+                                    : "border-primary/40 text-primary focus-visible:ring-ring/30"
+                                }`}
                               />
                             </td>
                             <td className="whitespace-nowrap px-2.5 py-2">
@@ -543,6 +743,10 @@ export function PutawayLocationModal({
                                 <span className="text-2xs text-muted-foreground">
                                   Belum diisi
                                 </span>
+                              ) : occupiedOther ? (
+                                <Badge variant="warning">
+                                  Terisi SKU lain
+                                </Badge>
                               ) : parsed ? (
                                 <Badge variant="success">
                                   {getLocationTypeLabel(
@@ -601,6 +805,80 @@ export function PutawayLocationModal({
           </div>
         </div>
       </div>
+
+      {activeSearch && activeSearch.query.trim().length >= 2 && (
+        <div
+          style={{
+            top: Math.min(activeSearch.rect.top, window.innerHeight - 230),
+            left: Math.min(activeSearch.rect.left, window.innerWidth - 260),
+            width: Math.max(activeSearch.rect.width, 230),
+          }}
+          className="fixed z-[70] max-h-56 overflow-y-auto rounded-lg border border-border bg-card shadow-dropdown"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {autoSearchResults.length > 0 ? (
+            <ul className="divide-y divide-border py-1 text-xs">
+              {autoSearchResults.map((loc) => {
+                const occ = getOccupiedOtherSkus(loc, activeSearch.productNo);
+                return (
+                  <li key={loc}>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        handleSelectSuggestion(loc);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted"
+                    >
+                      <span className="font-mono font-semibold text-foreground">
+                        {loc}
+                      </span>
+                      {occ ? (
+                        <span className="text-2xs font-medium text-warning">
+                          Terisi ({formatNumber(occ.totalQty)})
+                        </span>
+                      ) : (
+                        <span className="text-2xs text-muted-foreground">
+                          Kosong
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="px-3 py-2 text-2xs text-muted-foreground">
+              Tidak ditemukan di Master Lokasi / WMS.
+            </div>
+          )}
+        </div>
+      )}
+
+      {warningToast && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          onClick={(event) => event.stopPropagation()}
+          className="fixed bottom-5 right-5 z-[80] flex max-w-sm items-start gap-2.5 rounded-lg border border-warning/50 bg-card px-4 py-3 text-xs text-foreground shadow-modal"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-semibold text-foreground">
+              Lokasi Sudah Terisi
+            </p>
+            <p className="leading-snug text-muted-foreground">{warningToast}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWarningToast(null)}
+            aria-label="Tutup peringatan"
+            className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

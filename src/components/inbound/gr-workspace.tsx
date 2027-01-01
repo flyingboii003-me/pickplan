@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
@@ -12,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Trash2,
+  X,
 } from "lucide-react";
 import { usePickplan } from "@/components/pickplan/pickplan-provider";
 import {
@@ -32,10 +35,12 @@ import {
   buildInboundPalletDraftLines,
   getInboundStatusLabel,
 } from "@/modules/inbound";
+import { normalizeLotKey } from "@/modules/persistence";
 import type {
   InboundGrPalletLine,
   InboundPlanHeaderMeta,
   InboundPlanRecord,
+  MasterLotRecord,
 } from "@/types";
 import { PutawayFormPrint } from "./putaway-form-print";
 import { UnloadingSheetPrint } from "./unloading-sheet-print";
@@ -71,15 +76,300 @@ function getInitialHeader(plan: InboundPlanRecord): InboundPlanHeaderMeta {
   };
 }
 
+function DeleteRoConfirmModal({
+  roNo,
+  palletCount,
+  isDeleting,
+  onCancel,
+  onConfirm,
+}: {
+  roNo: string;
+  palletCount: number;
+  isDeleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !isDeleting) onCancel();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isDeleting, onCancel]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={() => {
+        if (!isDeleting) onCancel();
+      }}
+      role="presentation"
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-ro-confirm-title"
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-modal"
+      >
+        <div className="space-y-4 p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <h2
+                id="delete-ro-confirm-title"
+                className="text-sm font-bold text-foreground"
+              >
+                Yakin ingin menghapus RO ini?
+              </h2>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Plan Inbound{" "}
+                <strong className="font-mono text-foreground">{roNo}</strong>{" "}
+                beserta {formatNumber(palletCount)} baris pallet dan data
+                GR/Putaway terkait akan dihapus permanen dari database.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border pt-3.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onCancel}
+              disabled={isDeleting}
+            >
+              Tidak, Batal
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => void onConfirm()}
+              disabled={isDeleting}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {isDeleting ? "Menghapus..." : "Ya, Hapus RO"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function QuickCreateLotModal({
+  initialLotNo,
+  initialProductionDate,
+  initialExpiryDate,
+  onClose,
+  onCreate,
+}: {
+  initialLotNo: string;
+  initialProductionDate: string;
+  initialExpiryDate: string;
+  onClose: () => void;
+  onCreate: (record: MasterLotRecord) => Promise<void>;
+}) {
+  const [lotNo, setLotNo] = useState(initialLotNo.trim().toUpperCase());
+  const [productionDate, setProductionDate] = useState(initialProductionDate);
+  const [expiryDate, setExpiryDate] = useState(initialExpiryDate);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !isSaving) onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSaving, onClose]);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+
+    const cleanLot = lotNo.trim().toUpperCase();
+    const cleanProd = productionDate.trim();
+    const cleanExp = expiryDate.trim();
+
+    if (!cleanLot) {
+      setError("Nomor Lot wajib diisi.");
+      return;
+    }
+    if (cleanLot.length > 80) {
+      setError("Nomor Lot maksimal 80 karakter.");
+      return;
+    }
+    if (cleanProd && cleanExp && cleanExp < cleanProd) {
+      setError("Expiry Date tidak boleh lebih awal dari Production Date.");
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      await onCreate({
+        lotNo: cleanLot,
+        productionDate: cleanProd,
+        expiryDate: cleanExp,
+      });
+    } catch (saveError) {
+      setError(
+        formatFirestoreErrorMessage(
+          saveError,
+          "Gagal menyimpan Lot baru ke Master Lot.",
+        ),
+      );
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={() => {
+        if (!isSaving) onClose();
+      }}
+      role="presentation"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="quick-create-lot-title"
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-modal"
+      >
+        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-5 py-3.5">
+          <div>
+            <h2
+              id="quick-create-lot-title"
+              className="text-sm font-bold text-foreground"
+            >
+              Lot Belum Terdaftar — Buat Lot Baru
+            </h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">
+              Data akan disimpan ke Master Lot agar otomatis terisi di proses GR
+              berikutnya.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            aria-label="Tutup"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="quick-lot-no-input"
+              className="text-xs font-semibold text-foreground"
+            >
+              Lot No
+            </label>
+            <Input
+              id="quick-lot-no-input"
+              value={lotNo}
+              onChange={(event) => {
+                setLotNo(event.target.value.toUpperCase());
+                setError(null);
+              }}
+              maxLength={80}
+              className="font-mono uppercase"
+              placeholder="Contoh: L240518A"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="quick-lot-prod-input"
+                className="text-xs font-semibold text-foreground"
+              >
+                Production Date
+              </label>
+              <Input
+                id="quick-lot-prod-input"
+                type="date"
+                value={productionDate}
+                onChange={(event) => {
+                  setProductionDate(event.target.value);
+                  setError(null);
+                }}
+                autoFocus
+                className="font-mono text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="quick-lot-exp-input"
+                className="text-xs font-semibold text-foreground"
+              >
+                Expiry Date
+              </label>
+              <Input
+                id="quick-lot-exp-input"
+                type="date"
+                value={expiryDate}
+                onChange={(event) => {
+                  setExpiryDate(event.target.value);
+                  setError(null);
+                }}
+                className="font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            >
+              {error}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onClose}
+              disabled={isSaving}
+            >
+              Batal
+            </Button>
+            <Button type="submit" size="sm" disabled={isSaving}>
+              <Check className="h-3.5 w-3.5" />
+              {isSaving ? "Menyimpan..." : "Simpan ke Master Lot"}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function GrPlanEditor({
   plan,
   wmsUppMap,
+  masterLotMap,
+  onUpsertMasterLot,
   onSave,
   onDelete,
   onPrint,
 }: {
   plan: InboundPlanRecord;
   wmsUppMap: ReadonlyMap<string, number>;
+  masterLotMap: ReadonlyMap<string, MasterLotRecord>;
+  onUpsertMasterLot: (record: MasterLotRecord) => Promise<void>;
   onSave: (payload: {
     header: InboundPlanHeaderMeta;
     grLines: InboundGrPalletLine[];
@@ -100,6 +390,14 @@ function GrPlanEditor({
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [createLotModal, setCreateLotModal] = useState<{
+    palletId: string;
+    lotNo: string;
+    productionDate: string;
+    expiryDate: string;
+  } | null>(null);
+  const dismissedLotByRowRef = useRef(new Map<string, string>());
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -141,6 +439,94 @@ function GrPlanEditor({
         line.palletId === palletId ? { ...line, [key]: value } : line,
       ),
     );
+  }
+
+  function handleLotNoChange(palletId: string, rawValue: string) {
+    const key = normalizeLotKey(rawValue);
+    const registered = key ? masterLotMap.get(key) : undefined;
+    if (dismissedLotByRowRef.current.get(palletId) !== key) {
+      dismissedLotByRowRef.current.delete(palletId);
+    }
+    setLines((prev) =>
+      prev.map((line) => {
+        if (line.palletId !== palletId) return line;
+        if (registered) {
+          return {
+            ...line,
+            lotNo: registered.lotNo,
+            productionDate: registered.productionDate,
+            expiryDate: registered.expiryDate,
+          };
+        }
+        return {
+          ...line,
+          lotNo: rawValue,
+        };
+      }),
+    );
+  }
+
+  function promptCreateLotIfUnknown(line: InboundGrPalletLine, force = false) {
+    const key = normalizeLotKey(line.lotNo);
+    if (!key) return;
+    const registered = masterLotMap.get(key);
+    if (registered) {
+      setLines((prev) =>
+        prev.map((item) =>
+          item.palletId === line.palletId
+            ? {
+                ...item,
+                lotNo: registered.lotNo,
+                productionDate: registered.productionDate,
+                expiryDate: registered.expiryDate,
+              }
+            : item,
+        ),
+      );
+      return;
+    }
+    if (!force && dismissedLotByRowRef.current.get(line.palletId) === key) {
+      return;
+    }
+    setCreateLotModal({
+      palletId: line.palletId,
+      lotNo: key,
+      productionDate: line.productionDate,
+      expiryDate: line.expiryDate,
+    });
+  }
+
+  async function handleSaveNewMasterLot(record: MasterLotRecord) {
+    const targetPalletId = createLotModal?.palletId ?? null;
+    const prevKey = createLotModal ? normalizeLotKey(createLotModal.lotNo) : "";
+    const newKey = normalizeLotKey(record.lotNo);
+    await onUpsertMasterLot(record);
+    setLines((prev) =>
+      prev.map((item) => {
+        const itemKey = normalizeLotKey(item.lotNo);
+        if (
+          item.palletId === targetPalletId ||
+          (prevKey && itemKey === prevKey) ||
+          itemKey === newKey
+        ) {
+          return {
+            ...item,
+            lotNo: record.lotNo,
+            productionDate: record.productionDate,
+            expiryDate: record.expiryDate,
+          };
+        }
+        return item;
+      }),
+    );
+    if (targetPalletId) {
+      dismissedLotByRowRef.current.delete(targetPalletId);
+    }
+    setCreateLotModal(null);
+    setFeedback({
+      type: "success",
+      text: `Lot ${record.lotNo} disimpan ke Master Lot dan tanggal diterapkan otomatis.`,
+    });
   }
 
   function handleToggleAllReceived() {
@@ -268,6 +654,7 @@ function GrPlanEditor({
     setFeedback(null);
     try {
       await onDelete();
+      setDeleteConfirmOpen(false);
     } catch (error) {
       setFeedback({
         type: "error",
@@ -277,6 +664,7 @@ function GrPlanEditor({
         ),
       });
       setIsDeleting(false);
+      setDeleteConfirmOpen(false);
     }
   }
 
@@ -322,7 +710,7 @@ function GrPlanEditor({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={handleDeletePlan}
+            onClick={() => setDeleteConfirmOpen(true)}
             disabled={isDeleting || isSaving}
             className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           >
@@ -604,15 +992,65 @@ function GrPlanEditor({
                         />
                       </td>
                       <td className="px-2 py-1.5">
-                        <input
-                          type="text"
-                          value={line.lotNo}
-                          onChange={(event) =>
-                            updateLine(line.palletId, "lotNo", event.target.value)
-                          }
-                          placeholder="Lot No"
-                          className="h-7 w-28 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground"
-                        />
+                        {(() => {
+                          const lotKey = normalizeLotKey(line.lotNo);
+                          const isRegistered = Boolean(
+                            lotKey && masterLotMap.get(lotKey),
+                          );
+                          const isUnregistered = Boolean(lotKey && !isRegistered);
+                          return (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={line.lotNo}
+                                onChange={(event) =>
+                                  handleLotNoChange(
+                                    line.palletId,
+                                    event.target.value,
+                                  )
+                                }
+                                onBlur={() => promptCreateLotIfUnknown(line)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    promptCreateLotIfUnknown(line, true);
+                                  }
+                                }}
+                                placeholder="Lot No"
+                                title={
+                                  isRegistered
+                                    ? "Lot terdaftar di Master Lot (tanggal terisi otomatis)"
+                                    : isUnregistered
+                                      ? "Lot belum terdaftar — klik + atau Enter untuk membuat Lot baru"
+                                      : "Ketik Lot No"
+                                }
+                                className={`h-7 w-28 rounded border bg-background px-1.5 font-mono text-xs text-foreground ${
+                                  isRegistered
+                                    ? "border-success/60"
+                                    : isUnregistered
+                                      ? "border-warning/70"
+                                      : "border-input"
+                                }`}
+                              />
+                              {isUnregistered && (
+                                <button
+                                  type="button"
+                                  onMouseDown={(event) =>
+                                    event.preventDefault()
+                                  }
+                                  onClick={() =>
+                                    promptCreateLotIfUnknown(line, true)
+                                  }
+                                  title="Daftarkan ke Master Lot"
+                                  aria-label={`Daftarkan Lot ${line.lotNo} ke Master Lot`}
+                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-warning/50 bg-warning/10 text-warning hover:bg-warning/20"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-2 py-1.5">
                         <input
@@ -738,6 +1176,32 @@ function GrPlanEditor({
           </div>
         </div>
       </CardContent>
+
+      {deleteConfirmOpen && (
+        <DeleteRoConfirmModal
+          roNo={plan.roNo}
+          palletCount={lines.length}
+          isDeleting={isDeleting}
+          onCancel={() => setDeleteConfirmOpen(false)}
+          onConfirm={handleDeletePlan}
+        />
+      )}
+
+      {createLotModal && (
+        <QuickCreateLotModal
+          initialLotNo={createLotModal.lotNo}
+          initialProductionDate={createLotModal.productionDate}
+          initialExpiryDate={createLotModal.expiryDate}
+          onClose={() => {
+            dismissedLotByRowRef.current.set(
+              createLotModal.palletId,
+              normalizeLotKey(createLotModal.lotNo),
+            );
+            setCreateLotModal(null);
+          }}
+          onCreate={handleSaveNewMasterLot}
+        />
+      )}
     </Card>
   );
 }
@@ -746,9 +1210,11 @@ export function GrWorkspace() {
   const {
     inboundPlans,
     wmsUppMap,
+    masterLotMap,
     hasHydratedWorkspace,
     saveInboundGr,
     deleteInboundPlan,
+    upsertMasterLots,
   } = usePickplan();
   const [selectedId, setSelectedId] = useState<string>("");
   const [printState, setPrintState] = useState<{
@@ -914,6 +1380,10 @@ export function GrWorkspace() {
                 key={`${activePlan.id}-${activePlan.updatedAt}`}
                 plan={activePlan}
                 wmsUppMap={wmsUppMap}
+                masterLotMap={masterLotMap}
+                onUpsertMasterLot={async (record) => {
+                  await upsertMasterLots([record]);
+                }}
                 onSave={(payload) => saveInboundGr(activePlan.id, payload)}
                 onDelete={async () => {
                   await deleteInboundPlan(activePlan.id);

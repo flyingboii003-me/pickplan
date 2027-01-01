@@ -287,6 +287,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMasterLotChunk(data) {
+      return isTeamId(data.teamId) &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 500 &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 400 &&
+        data.lots is list &&
+        data.lots.size() == data.rowCount &&
+        (data.lots.size() == 0 || data.lots[0] is map) &&
+        isValidUserRef(data.createdBy) &&
+        isValidUserRef(data.updatedBy) &&
+        isValidUsername(data.updatedByUsername) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ===== 1. Users (Strictly owner-only, no list) =====
     match /users/{userId} {
       allow get: if isPasswordSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -679,6 +697,44 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'rowCount', 'locations', 'updatedBy', 'updatedByUsername', 'updatedAt'
+        ]);
+      allow delete: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        existing().teamId == 'pickplan-main';
+    }
+
+    // ===== 9. Master Lots (Chunked, up to 400 lots per doc) =====
+    match /masterLots/{chunkId} {
+      allow get: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        (resource == null || existing().teamId == 'pickplan-main');
+      allow list: if isPasswordSignedIn() && existing().teamId == 'pickplan-main';
+      allow create: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        incoming().keys().hasAll([
+          'teamId', 'chunkIndex', 'rowCount', 'lots',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'teamId', 'chunkIndex', 'rowCount', 'lots',
+          'createdBy', 'updatedBy', 'updatedByUsername', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidMasterLotChunk(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isPasswordSignedIn() &&
+        isValidId(chunkId) &&
+        isValidMasterLotChunk(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().chunkIndex == existing().chunkIndex &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'rowCount', 'lots', 'updatedBy', 'updatedByUsername', 'updatedAt'
         ]);
       allow delete: if isPasswordSignedIn() &&
         isValidId(chunkId) &&
